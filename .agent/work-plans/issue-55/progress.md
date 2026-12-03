@@ -403,3 +403,11 @@ Codex flagged five findings as must-fix. Weighed against the code, none breaks t
 
 ### False positives
 - (Codex) "The stale path uses the nearest sample instead of the plan's newest, and the has_after check hides the stale WARN." Each stream reaches the matcher with strictly increasing stamps: `selectNavigationSource` passes a sample only when its stamp is newer than the last one. When a stale stream is behind the velocity, which is the case the plan describes, every sample is older than the stamp, so nearest and newest are the same sample. They differ only when the stream has a sample at or after the stamp. There nearest is the correct stamp match and nothing was waited for, so no stale WARN is owed. The code improves on the plan's wording and changes no behaviour in the case the plan describes.
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-03 18:29 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (orchestrator: address the three should-fix and both optional suggestions in this PR, all small and on code that runs on the boats; the map-reset history item predates the PR and becomes a follow-up issue drafted for the owner, not fixed here)
+**After**: findings
+**Decision**: address
