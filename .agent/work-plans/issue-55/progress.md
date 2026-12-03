@@ -302,3 +302,22 @@ All round-2 asks are met, and the lock order is sound. The plan is ready for imp
 - **Rolling build/test**: `colcon build --packages-up-to mru_transform --parallel-workers 4` (interfaces built in the worktree; hosted layers only sourced). No new warnings. `colcon test --packages-select mru_transform`: 119 tests, 0 errors, 0 failures. test_odom_stamp_alignment 13/13, test_odom_matching 7/7, also 3 back-to-back direct runs 13/13.
 - **Live check**: the installed simulation layer lacks `asv_sim_loop_check`, so asv_sim, asv_helm and marine_simulation were built from `git archive origin/rolling` (a4e7766, after a read-only fetch) into a scratch overlay, with this mru_transform install sourced last (`ros2 pkg prefix` confirmed). Three runs, ROS_DOMAIN_ID 77, `--noise zero`: all exit 0, all assertions held. Each reported `odom pose vs /tf at the same stamp: 200 samples, {'aligned': 200, 'one_period_late': 0, 'one_period_early': 0, 'other': 0, 'unbracketed': 0}; position error max 0.000 m; yaw error max 0.00 deg`. Before this change: 720 of 1400 late. No processes left; scratch removed.
 - **Jazzy**: not built here. The code uses only std:: containers, `rclcpp::Duration::from_seconds`, `Clock::get_clock_mutex`, `rcl_set_ros_time_override` and intra-process comms with the static broadcaster (supported since Iron), all present in Jazzy. deadpool's backport build is the confirmation.
+
+## Local Review (Pre-Push)
+**Status**: complete
+**When**: 2026-12-03 17:33 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Verdict**: approved
+
+**Branch**: feature/issue-55 at `608a77d`
+**Base**: origin/rolling
+**Depth**: Deep (reason: 9 files, +1568/-41; concurrency and timing change in code running on the vessels)
+**Must-fix**: 0 | **Suggestions**: 3
+**Round**: 1 | **Ship**: recommended — no must-fix findings; remaining suggestions can be applied or tracked
+
+Specialists: static (cppcheck warning/performance/portability on the changed C++: clean; no compile_commands.json, so no clang-tidy); governance; plan drift (only deviations already recorded in the Implementation entry); Claude adversarial (fresh subagent); lead's own adversarial read. Cross-model: skipped. Codex is not available until after 18:25 local (usage limit) and the handoff said to skip it before then. Verified: Rolling build is up to date; colcon test mru_transform gives 0 errors and 0 failures. Checked and found fine: lock order (publish_mu_ before state_mu_; every other state_mu_ holder releases it before publishReady; the node runs under single-threaded rclcpp::spin); /odom frames, covariance blocks, angular source and identity fallback (unchanged apart from which sample is picked); no timer (held velocities stay only if every stream stops, which the README states); startup, slow and stale classification; no Jazzy-only or Rolling-only API.
+
+### Findings
+- [ ] (suggestion) The README and the code comment describe a "late velocity / failover to a lagging velocity clock" path that cannot happen in production. selectNavigationSource only adopts a stamp newer than the last one, so every stream reaches update* with strictly increasing stamps, and a lagging source delivers nothing until its clock catches up. Correct the text and keep the branch as a defence. All tests call update* directly, bypassing NavigationSensors, so consider one test through the sensor topics. Locations: `README.md` (Odometry, "Nothing is dropped…"), `mru_transform/src/mru_transform.cpp:618-621`, `mru_transform/test/test_odom_stamp_alignment.cpp:548`
+- [ ] (suggestion) README: after a pose-stream failover to a device with an offset clock, the stamp match picks a sample measured up to about d earlier or later, capped near 2×odom_max_wait (0.6 s) by pruning. This is consistent with /tf, but it is a change in content, not only latency. Add one sentence. Location: `README.md` (Odometry)
+- [ ] (suggestion) Under use_sim_time, before the first /clock the node clock reads 0, so odom_max_wait never expires and nothing goes stale. Velocities are then held until the queue bound of 32 (about 3.2 s at 10 Hz), with a WARN that names odom_max_wait. Either treat now==0 as "do not wait" or note it in the README. Location: `mru_transform/src/mru_transform.cpp:552-555`
