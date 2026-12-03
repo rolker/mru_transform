@@ -276,3 +276,11 @@ Round 3. A narrow check of the round-2 actions (Plan Review fe6ac9b) against the
 ### Summary
 
 All round-2 asks are met, and the lock order is sound. The plan is ready for implementation.
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-03 17:12 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (orchestrator: round-3 plan review approved with no must-fix; its three notes go to the implementer)
+**After**: plan
+**Decision**: proceed
