@@ -216,3 +216,11 @@ The must-fix from round 1 is resolved: no tolerance, nearest sample, never dropp
 - [ ] Add tests for a 1 Hz stream, a stopped stream, and clock offset in both signs (including one beyond `odom_max_wait`), with a controllable clock.
 - [ ] Cap the histories by age, or size them for 200 Hz orientation.
 - [ ] State the steady-state latency (up to the slowest pose stream's period, capped at `odom_max_wait`) in the README and the PR.
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-03 17:11 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (orchestrator: round-1 must-fix resolved; take the round-2 review's latency fixes, the history cap by age, its missing tests with a controllable clock, and the publish-order note. Second host revise in a row: the next plan checkpoint answer, if not proceed, is the owner's)
+**After**: plan
+**Decision**: revise
