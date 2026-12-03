@@ -134,3 +134,11 @@ The structure is sound: stamp-matched history in plain C++, held velocities, and
 - [ ] Choose the nearest sample, not the first in-tolerance arrival, for a held velocity.
 - [ ] State the missing-stream behaviour (no `/odom` vs identity pose) explicitly in the plan, README and PR behaviour note, naming `sea_surface_estimator` and Nav2 as affected consumers.
 - [ ] Move the "stamps differ by more than 0.05 s" open question into the approach with the findings above, and list the unverified feeds (ben `oem`, lr30 NMEA rates) for a bag check.
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-03 17:09 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (orchestrator: the plan review's must-fix stands; the host's earlier hold-then-drop direction is withdrawn. Direction for the revision, listed for the owner's veto: /odom keeps one message per velocity on every boat. Hold a velocity until position and orientation each have a sample at or after its stamp (bounded wait), then use the nearest sample to the stamp (or interpolate, planner's call with reason); after the wait, publish with the nearest sample and a throttled warning, never drop. A missing stream at runtime keeps today's behaviour (publish with what exists), stated in the README. Add the review's two tests (half-period orientation offset with jitter; constant clock offset between sources), both asserting the rate is kept)
+**After**: plan
+**Decision**: revise
