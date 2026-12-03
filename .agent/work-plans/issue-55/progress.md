@@ -455,3 +455,30 @@ Each fix checked against its finding:
 
 ### Findings
 - [ ] No issues found. LGTM.
+
+## Integrated Review
+**Status**: complete
+**When**: 2026-12-03 18:39 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Reviews-read**: none
+**Dispatch**: resumed (agent a5fa2cba351a84dae, resume 1 of 3)
+
+**PR**: #56 at `5c37fda`
+**Sources**: 2 (Local Review @ `9800302`, which covers `5c37fda` via bookkeeping: approved, 0 open; CI rollup. The Codex cold read was already triaged in the Integrated Review at `02e334b`. There are no GitHub reviews or comments.)
+**Cross-source confirmations**: 0
+**CI**: pending
+
+This round reads only the entries newer than the last Integrated Review: the findings Checkpoint, Implementation 2591e82/9800302, and Local Review 5c37fda. The Implementation entry addresses all five actionable findings from that triage. I spot-checked the fix diff:
+- `odom_max_wait` is bounded: at least 1 ns once rounded, and above 60 s it is clamped with a WARN.
+- A receipt in the future counts as expired for a pending velocity and as stale for a stream.
+- Pruning has a `keep_from` floor at the oldest waiting stamp.
+- The warm-up and forced-release logs have separate throttle slots.
+- The README no longer makes the one-message promise.
+
+The Local Review at 9800302 approved these fixes with 0 open findings. CI on 9800302 passed on build-and-test for both Jazzy and Rolling. On the head `5c37fda`, which differs from 9800302 only in progress.md, both checks were still in progress when this was written, so the value recorded is pending. `merge_pr.sh` gates the merge on CI.
+
+Deferred note, not an action item: after a map reset, the position history and pending velocities still hold old-origin positions. This predates the PR, and the Checkpoint decided the host drafts a follow-up issue for the owner's design choice.
+
+### Findings
+
+### False positives
