@@ -107,7 +107,8 @@ struct StreamHistory
   std::deque<Nanoseconds> gaps;       // last kGapWindow positive stamp gaps
   std::optional<Nanoseconds> last_receipt;  // node clock, newest arrival
 
-  /// Add a sample received at `receipt` and prune to `max_age`.
+  /// Add a sample received at `receipt` (node clock; 0 = clock not set yet)
+  /// and prune to `max_age`.
   void add(T sample, Nanoseconds receipt, Nanoseconds max_age)
   {
     if (!samples.empty() && sample.stamp > samples.back().stamp) {
@@ -118,7 +119,11 @@ struct StreamHistory
     }
     insertSorted(samples, std::move(sample));
     pruneByAge(samples, max_age);
-    last_receipt = receipt;
+    // A receipt at 0 (sim time before the first /clock) is not a time: keep
+    // it out, or the stream would look stale as soon as the clock starts.
+    if (receipt != 0) {
+      last_receipt = receipt;
+    }
   }
 
   bool delivered() const {return !samples.empty();}
