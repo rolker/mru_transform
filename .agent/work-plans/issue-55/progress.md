@@ -75,3 +75,62 @@ issue: 55
 **Plan**: `.agent/work-plans/issue-55/plan.md` at `96caee1`
 
 Stamp-matched bounded history per stream in plain C++. In the velocity-first case the odometry is held until the pose for its stamp arrives (match within `odom_match_tolerance` 0.05 s, wait at most `odom_max_wait` 0.25 s, queue of 8), one `/odom` per velocity, rate unchanged. If no matching pose arrives the odometry is dropped with a throttled WARN, because publishing an older pose under a fresh stamp is the defect. A new six-order node-level gtest and an `asv_sim_loop_check` re-run verify it. Owner veto points are listed under Open Questions in the plan.
+
+## Plan Review
+**Status**: complete
+**When**: 2026-12-03 16:57 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Verdict**: needs-work
+
+**Issue**: #55 — /odom pose can lag its stamp by one navigation period
+**Plan**: `.agent/work-plans/issue-55/plan.md` at `96caee1`
+**Branch**: `feature/issue-55`
+
+Repository: rolker/mru_transform. No PR yet; reviewed in the PR-less form from the issue worktree.
+
+### Evaluation
+
+| Dimension | Verdict | Notes |
+|---|---|---|
+| Scope | Good | Six files, one component, single PR. |
+| Issue alignment | Good | Takes the stamp-matched history, decides the velocity-first case (hold), six-order test that must fail on current code, different-rate case. Covers every Issue Review action. Serves: "none (the project keeps no goals document); correctness of `/odom` for consumers, part of rolker/unh_marine_autonomy#415", which is acceptable for a project with no goals document. |
+| File targeting | Good | Header, new helper, cpp, test, CMake, README. |
+| Consequences | Concern | The "drop when no pose matches within 0.05 s" rule is checked only against the simulator. Real platform feeds (below) include orientation streams that are slower than or out of phase with velocity, and per-stream failover that can mix sources with different clocks. The "no orientation or position source means no `/odom`" side effect is not checked against the platform configs. |
+| Principle alignment | Needs work | "A change includes its consequences": the field configurations are the consequence that matters, and the plan leaves them as an open question. Test plan is good. |
+| ADR compliance | Good | ADR-0013 only. |
+| ROS conventions | Good | REP-105 frames unchanged; parameters read once and validated like the map-origin parameters. |
+
+### How mru_transform is fed on the real boats (checked)
+
+- **ben** (`ben_project11/config/ben.yaml`): `posmv` primary, `oem` fallback. The posmv driver (rolker/posmv `posmv_node.py`) publishes position, orientation and velocity from one group-1 record with the same `now` stamp, so stamps match exactly. The `oem` driver was not found on this machine, so its stamps are unverified.
+- **bizzyboat** (`unh_echoboats_project11/bizzyboat_project11/config/bizzyboat.yaml`, actively deployed): FCU primary. Orientation is `mavros/imu/data`, about 10 Hz according to that file. Position is `mavros/global_position/global_ellipsoidal` (from GLOBAL_POSITION_INT) and velocity is `mavros/local_position/velocity_body` (from LOCAL_POSITION_NED). These are three MAVLink messages with their own stamps. The attitude stream's phase relative to velocity is arbitrary, so the nearest 10 Hz orientation sample can be up to about 0.05 s from the velocity stamp, which is exactly the proposed tolerance. Depending on phase and jitter, a large share of odometry could be dropped, and the share can persist. The SBG fallback runs at 50 Hz with `time_reference: ros`, so it is fine on its own.
+- **seafloor echoboat** (`echoboat_project11/config/echo.yaml`): mavros with `timesync_rate: 0.0`, so stamps are receipt times. `raw/fix` and `raw/gps_vel` come from one GPS_RAW_INT message and share a stamp. `imu/data` stamps are independent, at whatever ATTITUDE rate the FCU streams. At 4 to 10 Hz, many velocities would have no orientation within 0.05 s.
+- **lr30** (`lr30_project11`): SBG NMEA over UDP, through `nmea_relay` and `nmea_topic_driver`. The sentences are stamped on receipt, so fix, vel and orientation share an epoch only when their sentences come at the same rate. The rates are set on the device and are unknown here.
+- **mobile_lab** (`molab_hardware/config/molab.yaml`): `gps` (nmea fix, heading and vel), with `ais` as fallback. AIS-derived samples are slow and irregular.
+- **Failover is per stream.** `NavigationSensors::updateLatest` runs once each for position, orientation and velocity, so after a partial dropout, position or orientation can come from a different device (different clock and rate) than velocity. Examples are posmv and oem on ben, and FCU and SBG on bizzy. Under a strict 0.05 s match, `/odom` can vanish for as long as the mixed state lasts, and that is exactly the degraded situation where it matters most.
+- **Simulation**: asv_sim uses one `nav` source. VRX wamv uses a Gazebo IMU (fast) plus GPS fix and velocity from one sensor. Both are fine.
+
+### Findings
+
+1. **[Consequences, must-fix]** A fixed 0.05 s tolerance with drop-on-miss would drop a large and possibly persistent share of `/odom` on bizzyboat's FCU configuration, and likely on the echoboat's. On both, orientation is an independent stream at 10 Hz or less, out of phase with velocity, so its nearest sample is regularly about half a period away. It would also drop `/odom` whenever per-stream failover mixes devices. The plan has to keep `/odom` working there. Options, for the planner to choose and justify:
+   - (a) Hold only until a sample at or after the velocity stamp has arrived on each stream. Then publish with the nearest one, or interpolate between the two that bracket the stamp (cheap for position; slerp for orientation). This removes the defect, which is an older sample used when a newer one was coming, without a tolerance that depends on rates.
+   - (b) Make the tolerance per configuration, documented as "at least half the slowest pose stream's period plus jitter", and set it in each platform config.
+   - (c) After `odom_max_wait`, fall back to the nearest sample and flag it (WARN, and inflated pose covariance) instead of dropping.
+
+   Whichever is chosen, the README and PR must state how a slower orientation stream and a failover mix behave.
+2. **[Consequences]** "No orientation (or position) source → no `/odom`". Every platform config checked declares all three topics, so no current boat loses `/odom` outright. But a stream can be absent at runtime: the topic is not advertised (`subscribeCheck` keeps polling), the GPS sends no HDT for `sensors/gps/heading` on molab, or a source dies with no fallback. Today `/odom` continues with an identity or zero pose there; after the change it stops, and Nav2 and `sea_surface_estimator` stop with it. Decide this explicitly (at least a throttled WARN naming the missing stream, which the plan has) and list it in the PR's behaviour-change note for deadpool and the field.
+3. **[Consequences]** Rate claim: "one `/odom` per accepted velocity, rate unchanged" holds only when matching succeeds. Under finding 1 it does not on some boats. Add a test case with orientation at the same rate as velocity but offset by about half a period plus jitter (the bizzyboat shape), and one where position and orientation come from a source with a constant clock offset (the failover shape). Assert `/odom` keeps its rate and every pose is the sample nearest its stamp.
+4. **[Principle alignment]** The open question "whether any boat has a source whose stamps differ by more than 0.05 s" is answered above (yes, likely bizzyboat FCU and echoboat). Move it from Open Questions into the approach. Also note that ben's `oem` driver and lr30's NMEA sentence rates are unverified; deadpool or the field can check them in a bag (`ros2 topic delay`, or comparing header stamps).
+5. **[Approach detail]** When a velocity is held, match on the *nearest* sample. Do not take the first in-tolerance sample that arrives: an older in-tolerance sample can be present while a nearer one is still in flight. Option (a) in finding 1 handles this naturally.
+
+### Summary
+
+The structure is sound: stamp-matched history in plain C++, held velocities, and a six-order test. But the drop-on-miss rule with a fixed 0.05 s tolerance was sized on the simulator, where all three streams share one stamp. On the FCU-fed boats (bizzyboat, echoboat), orientation is an independent stream at 10 Hz or less, and per-stream failover can mix device clocks, so real `/odom` could lose a large, persistent share of messages. Rework the miss handling so `/odom` keeps its rate there before implementing.
+
+### Recommended Actions
+
+- [ ] Replace the fixed-tolerance drop rule with one that keeps `/odom` on slow or out-of-phase orientation and on mixed-source failover (bracket-then-nearest/interpolate, per-config tolerance, or nearest-with-flag after `odom_max_wait`); justify the choice against the configurations listed above.
+- [ ] Add test cases: orientation at the same rate as velocity but offset by about half a period with jitter, and a constant clock offset between pose and velocity sources; assert the rate is kept and the nearest sample is used.
+- [ ] Choose the nearest sample, not the first in-tolerance arrival, for a held velocity.
+- [ ] State the missing-stream behaviour (no `/odom` vs identity pose) explicitly in the plan, README and PR behaviour note, naming `sea_surface_estimator` and Nav2 as affected consumers.
+- [ ] Move the "stamps differ by more than 0.05 s" open question into the approach with the findings above, and list the unverified feeds (ben `oem`, lr30 NMEA rates) for a bag check.
