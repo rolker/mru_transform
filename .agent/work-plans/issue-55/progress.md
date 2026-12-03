@@ -142,3 +142,12 @@ The structure is sound: stamp-matched history in plain C++, held velocities, and
 **Decided-by**: host (orchestrator: the plan review's must-fix stands; the host's earlier hold-then-drop direction is withdrawn. Direction for the revision, listed for the owner's veto: /odom keeps one message per velocity on every boat. Hold a velocity until position and orientation each have a sample at or after its stamp (bounded wait), then use the nearest sample to the stamp (or interpolate, planner's call with reason); after the wait, publish with the nearest sample and a throttled warning, never drop. A missing stream at runtime keeps today's behaviour (publish with what exists), stated in the README. Add the review's two tests (half-period orientation offset with jitter; constant clock offset between sources), both asserting the rate is kept)
 **After**: plan
 **Decision**: revise
+
+## Plan Authored
+**Status**: complete
+**When**: 2026-12-03 17:10 -05:00
+**By**: Claude Code Agent (claude-sonnet-5-5)
+**Dispatch**: resumed (agent a0ee4cd8b11ef6155, resume 1 of 3)
+**Plan**: `.agent/work-plans/issue-55/plan.md` at `6237693`
+
+Revised after Plan Review 4119532 and checkpoint b08e3a1. No fixed tolerance and no drop: a velocity is held (at most `odom_max_wait`, 0.3 s) until position and orientation each have a sample at or after its stamp, then published with the nearest sample (not interpolated, reason in the plan); after the wait or on queue overflow it publishes with the newest older sample and a throttled WARN. A stream that never delivered keeps today's behaviour (no hold, defaults). The field-feed facts (bizzyboat, echoboat, failover clock offsets, unverified feeds) moved into the approach, and the tests add the half-period-offset and constant-clock-offset cases asserting the rate is kept.
