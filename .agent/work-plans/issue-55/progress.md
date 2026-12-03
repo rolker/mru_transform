@@ -321,3 +321,11 @@ Specialists: static (cppcheck warning/performance/portability on the changed C++
 - [ ] (suggestion) The README and the code comment describe a "late velocity / failover to a lagging velocity clock" path that cannot happen in production. selectNavigationSource only adopts a stamp newer than the last one, so every stream reaches update* with strictly increasing stamps, and a lagging source delivers nothing until its clock catches up. Correct the text and keep the branch as a defence. All tests call update* directly, bypassing NavigationSensors, so consider one test through the sensor topics. Locations: `README.md` (Odometry, "Nothing is dropped…"), `mru_transform/src/mru_transform.cpp:618-621`, `mru_transform/test/test_odom_stamp_alignment.cpp:548`
 - [ ] (suggestion) README: after a pose-stream failover to a device with an offset clock, the stamp match picks a sample measured up to about d earlier or later, capped near 2×odom_max_wait (0.6 s) by pruning. This is consistent with /tf, but it is a change in content, not only latency. Add one sentence. Location: `README.md` (Odometry)
 - [ ] (suggestion) Under use_sim_time, before the first /clock the node clock reads 0, so odom_max_wait never expires and nothing goes stale. Velocities are then held until the queue bound of 32 (about 3.2 s at 10 Hz), with a WARN that names odom_max_wait. Either treat now==0 as "do not wait" or note it in the README. Location: `mru_transform/src/mru_transform.cpp:552-555`
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-03 17:32 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (orchestrator: approved; the three suggestions are small and #3 is a real startup behaviour under use_sim_time, so fix all three before publishing)
+**After**: publish
+**Decision**: address
