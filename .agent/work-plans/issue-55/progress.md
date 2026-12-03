@@ -59,3 +59,11 @@ issue: 55
 - [ ] Take the stamp-matched history option, not the TF-at-stamp option, and decide the velocity-first case explicitly (defer and publish when the matching pose arrives, or publish with the nearest sample). Record that decision in the work plan.
 - [ ] Make the test drive `updatePosition`, `updateOrientation` and `updateVelocity` in all six orders with distinct stamps and poses, and assert every published `/odom` pose equals the sample whose stamp matches. Include a case with different sensor rates.
 - [ ] Keep the fix within the `updateVelocity` publish path and the `latest_*` state in `mru_transform.hpp`, build it on Rolling, and check by reading that nothing in it is Rolling-only so deadpool can backport it.
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-03 16:54 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (orchestrator: the actions are the plan's to settle; scope unchanged. Host direction for the plan, listed for the owner's veto: in the velocity-first case, hold the odometry until the pose for that stamp arrives (bounded wait, one message per velocity, so the /odom rate is unchanged), because publishing the nearest older sample is the defect itself; state the stamp-match tolerance and what happens when no matching pose ever arrives)
+**After**: issue-actions
+**Decision**: proceed
