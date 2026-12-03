@@ -371,3 +371,11 @@ Clock jumping back (sim restart, bag loop) is checked and is not a finding. The 
 
 ### Findings
 - [ ] No issues found. LGTM.
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-03 17:37 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (orchestrator: round 2 approved with nothing open; the Codex cold read runs at triage, after its usage limit resets at 18:25)
+**After**: publish
+**Decision**: publish
