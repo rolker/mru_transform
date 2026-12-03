@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -544,7 +545,10 @@ TEST_F(OdomStampTest, CompletionsOnOneCallbackPublishInStampOrder)
 }
 
 // A velocity older than one already published goes out at once with the
-// nearest samples; it is not reordered behind what is already out.
+// nearest samples; it is not reordered behind what is already out. A defence:
+// through the node's own subscriptions NavigationSensors never passes such a
+// velocity on (VelocityOlderThanTheLastIsNotPassedOnThroughTheTopics), so only
+// a direct update* call reaches it.
 TEST_F(OdomStampTest, VelocityOlderThanPublishedGoesOutAtOnce)
 {
   make();
@@ -560,6 +564,104 @@ TEST_F(OdomStampTest, VelocityOlderThanPublishedGoesOutAtOnce)
   ASSERT_EQ(seen_.size(), 2u);
   EXPECT_NEAR(seen_[1].stamp, 100.1, 1e-6);
   EXPECT_EQ(seen_[1].ori, 1);  // tie at 0.1: the earlier
+}
+
+// Under use_sim_time the node clock reads 0 until the first /clock. Nothing
+// can expire or go stale then, so nothing waits: published at once, no WARN.
+// Samples received at 0 do not make a stream look stale once the clock runs.
+TEST_F(OdomStampTest, ClockNotYetSetDoesNotWait)
+{
+  make();
+  at(0.0);
+  P(100.0, 1);
+  O(100.0, 1);
+  V(100.2);
+  ASSERT_EQ(seen_.size(), 1u) << "held while the node clock read 0";
+  EXPECT_EQ(seen_.back().pos, 1);
+  EXPECT_EQ(seen_.back().ori, 1);
+  V(100.3);
+  ASSERT_EQ(seen_.size(), 2u);
+
+  // The clock starts: waiting resumes, and the streams are not stale.
+  at(100.41);
+  V(100.4);
+  EXPECT_EQ(seen_.size(), 2u);
+  P(100.4, 2);
+  O(100.4, 2);
+  ASSERT_EQ(seen_.size(), 3u);
+  EXPECT_EQ(seen_.back().pos, 2);
+  EXPECT_EQ(seen_.back().ori, 2);
+  EXPECT_EQ(odom_warnings(), 0u);
+}
+
+// Through the sensor topics (NavigationSensors in front of update*): a
+// velocity processed before its pose still gets the pose of its stamp, and a
+// velocity stamped older than the last one is not passed on at all
+// (selectNavigationSource adopts only newer stamps), so /odom never goes back.
+TEST_F(OdomStampTest, VelocityOlderThanTheLastIsNotPassedOnThroughTheTopics)
+{
+  make({
+    rclcpp::Parameter("sensor_names", std::vector<std::string>{"nav"}),
+    rclcpp::Parameter("sensors.nav.topics.position", "nav/position"),
+    rclcpp::Parameter("sensors.nav.topics.orientation", "nav/orientation"),
+    rclcpp::Parameter("sensors.nav.topics.velocity", "nav/velocity")});
+  auto pos_pub = node_->create_publisher<geographic_msgs::msg::GeoPointStamped>("nav/position", 10);
+  auto ori_pub = node_->create_publisher<sensor_msgs::msg::Imu>("nav/orientation", 10);
+  auto vel_pub =
+    node_->create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>("nav/velocity", 10);
+  // The sensors subscribe from a 1 s wall timer once the topics are seen.
+  const auto deadline = std::chrono::steady_clock::now() + 20s;
+  while ((pos_pub->get_subscription_count() == 0 || ori_pub->get_subscription_count() == 0 ||
+    vel_pub->get_subscription_count() == 0) && std::chrono::steady_clock::now() < deadline)
+  {
+    executor_->spin_some(50ms);
+  }
+  ASSERT_GT(pos_pub->get_subscription_count(), 0u);
+  ASSERT_GT(ori_pub->get_subscription_count(), 0u);
+  ASSERT_GT(vel_pub->get_subscription_count(), 0u);
+
+  auto position = [&](double t, int k) {
+      geographic_msgs::msg::GeoPointStamped p;
+      p.header.stamp = stamp(t);
+      p.header.frame_id = "base_link";
+      p.position.latitude = kOriginLat + k * kLatStep;
+      p.position.longitude = kOriginLon;
+      pos_pub->publish(p);
+      drain();
+    };
+  auto orientation = [&](double t, int k) {
+      sensor_msgs::msg::Imu o;
+      o.header.stamp = stamp(t);
+      o.header.frame_id = "base_link";
+      tf2::Quaternion q;
+      q.setRPY(0.0, 0.0, k * yaw_step_);
+      o.orientation = tf2::toMsg(q);
+      ori_pub->publish(o);
+      drain();
+    };
+  auto velocity = [&](double t) {
+      geometry_msgs::msg::TwistWithCovarianceStamped v;
+      v.header.stamp = stamp(t);
+      v.header.frame_id = "base_link";
+      vel_pub->publish(v);
+      drain();
+    };
+
+  at(100.01);
+  position(100.0, 1);
+  orientation(100.0, 1);
+  at(100.21);
+  velocity(100.2);
+  EXPECT_EQ(seen_.size(), 0u);
+  position(100.2, 2);
+  orientation(100.2, 2);
+  ASSERT_EQ(seen_.size(), 1u);
+  EXPECT_EQ(seen_.back().pos, 2);
+  EXPECT_EQ(seen_.back().ori, 2);
+
+  velocity(100.1);  // older than the last velocity: dropped upstream
+  EXPECT_EQ(seen_.size(), 1u);
+  EXPECT_EQ(odom_warnings(), 0u);
 }
 
 TEST_F(OdomStampTest, OdomMaxWaitIsValidatedAndReadOnce)
