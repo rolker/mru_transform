@@ -523,6 +523,9 @@ void MRUTransform::publishReady()
   {
     std::lock_guard<std::mutex> lock(state_mu_);
     const Nanoseconds now = nowNs();
+    // Under use_sim_time the node clock reads 0 until the first /clock: no
+    // wait can expire and nothing can go stale, so do not wait at all.
+    const bool clock_unset = now == 0;
 
     // Everything up to the last expired velocity goes out now, in stamp
     // order, as do the oldest past the queue bound.
@@ -539,9 +542,13 @@ void MRUTransform::publishReady()
       auto & pending = pending_odometry_[done];
       const Nanoseconds stamp = pending.stamp;
 
-      // A velocity older than one already out (out-of-order delivery, or a
-      // failover to a velocity source whose clock lags) is not held: the
-      // nearest samples we have, at once, after the newer one.
+      // A velocity older than one already out is not held: the nearest
+      // samples we have, at once, after the newer one. A defence only:
+      // NavigationSensors (selectNavigationSource) passes on a sample only
+      // when its stamp is newer than the last one it passed, also across a
+      // failover (a source whose clock lags delivers nothing until it
+      // catches up), so through the node's own subscriptions this does not
+      // happen. It can when update* is called directly.
       const bool late = last_published_stamp_ && stamp < *last_published_stamp_;
 
       struct StreamState {bool ready; bool slow; bool stale; bool warming; bool has_after;};
@@ -551,7 +558,7 @@ void MRUTransform::publishReady()
           st.slow = history.slow(odom_max_wait_);
           st.stale = history.stale(now, sensor_timeout_);
           st.warming = history.warmingUp();
-          st.ready = late || !history.delivered() || st.slow || st.stale || st.has_after;
+          st.ready = clock_unset || late || !history.delivered() || st.slow || st.stale || st.has_after;
           return st;
         };
       const StreamState streams[2] = {assess(position_history_), assess(orientation_history_)};
@@ -573,7 +580,7 @@ void MRUTransform::publishReady()
             const auto * o = odom_matching::nearest(orientation_history_.samples, stamp);
             return o ? &o->stamp : nullptr;
           }();
-        if (!nearest_stamp || st.has_after || late) {
+        if (!nearest_stamp || st.has_after || late || clock_unset) {
           continue;
         }
         const double offset = static_cast<double>(*nearest_stamp - stamp) * 1e-9;
