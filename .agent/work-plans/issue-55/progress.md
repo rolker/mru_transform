@@ -379,3 +379,27 @@ Clock jumping back (sim restart, bag loop) is checked and is not a finding. The 
 **Decided-by**: host (orchestrator: round 2 approved with nothing open; the Codex cold read runs at triage, after its usage limit resets at 18:25)
 **After**: publish
 **Decision**: publish
+
+## Integrated Review
+**Status**: complete
+**When**: 2026-12-03 18:29 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Reviews-read**: none
+
+**PR**: #56 at `02e334b`
+**Sources**: 3 (Codex cold read @ `02e334b`, run with no prior findings; prior local timeline @ `f410130` covering the head through bookkeeping, no open findings; CI rollup)
+**Cross-source confirmations**: 0
+**CI**: all-pass
+
+Codex flagged five findings as must-fix. Weighed against the code, none breaks the normal path on the boats. Findings 3, 5 and 7 are cheap, real fixes. Finding 1 needs a forward pose-stamp jump of 0.6 s or more inside one wait. Finding 2 mostly predates this PR and needs a design choice. Finding 4 is a false positive.
+
+### Findings
+- [ ] (should-fix, Codex) `odom_max_wait` validation still accepts finite values that break the nanosecond conversion: 1e-10 s rounds to 0 ns, so every velocity is forced out with a WARN. A value around 5e9 s converts, but `2 * odom_max_wait_` (the prune age) then overflows int64, which is undefined behaviour. Very large values exceed the range of `llround`. Fix: in `validateOdomMaxWait`, require at least 1 ns after rounding and set a sane upper bound, for example 60 s. Add both cases to the unit test. — `mru_transform/src/mru_transform.cpp`
+- [ ] (should-fix, Codex) If the node clock steps back to a nonzero time (for example, chrony steps the system clock at boot, or /clock goes back), a pending velocity's `receipt` lies in the future. `now - receipt > odom_max_wait_` then cannot fire until the clock catches up, and `stale()` sees a negative age too. A lagging pose stream then holds the queue until it reaches the 32-message bound, which is about 1 to 3 s at nav rates. Fix: count `now < receipt` as expired, or clamp the age at 0 and treat a negative age as a clock reset, as `throttleDue` already does. Do the same for `stale()`. — `mru_transform/src/mru_transform.cpp`, `mru_transform/include/mru_transform/odom_matching.hpp`
+- [ ] (should-fix, Codex) The README's line about failover, "the effect is at most one message held or not held", overclaims. The lower median over 8 gaps stays on the old source's period for several pose samples, and several velocities can arrive between two pose samples. Fix: say that for up to about 8 pose samples velocities may be held or not held wrongly, without promising a one-message limit. — `README.md`
+- [ ] (suggestion, Codex) `add()` prunes samples against the stream's newest stamp. If a pose stream jumps forward by 2 x `odom_max_wait` (0.6 s) or more while a velocity waits on the other stream, which is possible on a failover to a source whose clock leads, the sample that matched that velocity exactly is pruned before it publishes. Under the README's failover note, the stamp of a source with a different clock is only comparable up to that offset anyway. Fix if wanted: never prune below the oldest pending velocity's stamp. — `mru_transform/include/mru_transform/odom_matching.hpp`
+- [ ] (suggestion, Codex) A warm-up DEBUG and the forced-release WARN share the `forced_warned_` throttle slot. A DEBUG at startup, even when DEBUG output is off, can delay the first real WARN by up to 5 s. Fix: give the two severities separate throttle state. — `mru_transform/src/mru_transform.cpp`
+- [ ] (needs owner decision, Codex) A map reset leaves `position_history_` and pending velocities in the old origin's coordinates. After the next fix re-anchors the map, a velocity stamped nearer an old fix can publish an old-origin position under `odom`. Most of this predates the PR: before it, every velocity between the reset and the next fix carried the old `latest_position_map_`. Clearing the history is not a drop-in fix, because a pending velocity with no position sample would publish 0,0,0. The choice: hold pending velocities until the first new-origin fix, or keep the current behaviour and document it. A manual operator service triggers this, so it can wait for a follow-up issue. — `mru_transform/src/mru_transform.cpp`
+
+### False positives
+- (Codex) "The stale path uses the nearest sample instead of the plan's newest, and the has_after check hides the stale WARN." Each stream reaches the matcher with strictly increasing stamps: `selectNavigationSource` passes a sample only when its stamp is newer than the last one. When a stale stream is behind the velocity, which is the case the plan describes, every sample is older than the stamp, so nearest and newest are the same sample. They differ only when the stream has a sample at or after the stamp. There nearest is the correct stamp match and nothing was waited for, so no stale WARN is owed. The code improves on the plan's wording and changes no behaviour in the case the plan describes.
