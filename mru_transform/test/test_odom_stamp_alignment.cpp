@@ -688,7 +688,9 @@ TEST_F(OdomStampTest, OdomMaxWaitAboveTheCapIsClampedWithAWarn)
       std::lock_guard<std::mutex> lock(g_log_mu);
       g_warnings.clear();
     }
-    EXPECT_NO_THROW(make({rclcpp::Parameter("odom_max_wait", huge)})) << huge;
+    // sensor_timeout above the wait, so the hold ends by the wait, not staleness.
+    EXPECT_NO_THROW(make({rclcpp::Parameter("odom_max_wait", huge),
+        rclcpp::Parameter("sensor_timeout", 1000.0)})) << huge;
     EXPECT_EQ(warnings_containing("odom_max_wait"), 1u) << huge;
     EXPECT_EQ(warnings_containing("60"), 1u) << huge;
     // It behaves as a 60 s wait: a velocity is held, not forced out at once.
@@ -697,13 +699,11 @@ TEST_F(OdomStampTest, OdomMaxWaitAboveTheCapIsClampedWithAWarn)
     O(100.0, 1);
     V(100.2);
     EXPECT_EQ(seen_.size(), 0u) << huge;
-    // Orientation keeps arriving (not stale) but stays behind the stamp.
     at(130.0);
     P(130.0, 2);
-    O(100.1, 2);
     EXPECT_EQ(seen_.size(), 0u) << huge;
     at(160.5);
-    O(100.15, 3);
+    P(160.5, 3);
     EXPECT_EQ(seen_.size(), 1u) << huge;
     seen_.clear();
     executor_.reset();
