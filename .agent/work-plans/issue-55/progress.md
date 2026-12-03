@@ -346,3 +346,28 @@ Specialists: static (cppcheck warning/performance/portability on the changed C++
 - [x] (suggestion) Node clock 0 (use_sim_time before the first /clock): nothing waits and nothing is logged. A receipt at 0 is not recorded (`StreamHistory::add`), so streams do not look stale when the clock starts. Test `ClockNotYetSetDoesNotWait` failed on the previous code ("held while the node clock read 0", the only failure of 15). README "Clock not yet set" paragraph added — `mru_transform/src/mru_transform.cpp` (publishReady), `mru_transform/include/mru_transform/odom_matching.hpp` (3da985c, 6ec8315, 74037a7)
 
 Verification (Rolling, hosted layers only sourced): `colcon build/test --packages-select mru_transform --parallel-workers 4` gave 121 tests, 0 errors, 0 failures (test_odom_stamp_alignment 15/15, test_odom_matching 7/7). No new warnings. One live `asv_sim_loop_check --noise zero` run, ROS_DOMAIN_ID 77, against this install (asv_sim, asv_helm and marine_simulation from origin/rolling a4e7766 in a scratch overlay): exit 0, all checks held, odom vs /tf `200 samples, aligned 200, one_period_late 0, one_period_early 0, other 0`. No processes left; scratch removed. Not pushed.
+
+## Local Review (Pre-Push)
+**Status**: complete
+**When**: 2026-12-03 17:38 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Verdict**: approved
+**Dispatch**: resumed (agent ab130f828b9719368, resume 1 of 3)
+
+**Branch**: feature/issue-55 at `f32e901`
+**Base**: origin/rolling
+**Depth**: Deep (reason: narrow re-review per handoff: round 1's three suggestions against the fix diff since aba5df1, commits 3da985c, 6ec8315, 74037a7)
+**Must-fix**: 0 | **Suggestions**: 0
+**Round**: 2 | **Ship**: recommended — no must-fix findings; all three round-1 suggestions addressed
+
+Cross-model: skipped this round per handoff (the PR's Codex cold read runs after 18:25 separately). Verified: colcon build and test mru_transform pass (121 tests, 0 failures); test_odom_stamp_alignment passes 3 repeated runs (the topic-level test, which relies on a wall timer, did not flake); cppcheck is clean on the changed C++.
+
+Round-1 suggestions, all resolved:
+- **Late-path wording**: the README and the code comment now say the late branch is a defence that only a direct update* call can reach. The new topic-level test runs through NavigationSensors and shows an older velocity is dropped upstream, with no /odom and no WARN.
+- **Pose failover with an offset clock**: the README sentence is accurate. It says the content changes, not only the latency, that /odom stays consistent with /tf, and that the 0.6 s history caps it.
+- **Clock reading 0**: `clock_unset` publishes at once without logging, and `add()` does not record a receipt at 0, so a stream does not look stale once the clock starts. Test ClockNotYetSetDoesNotWait covers it.
+
+Clock jumping back (sim restart, bag loop) is checked and is not a finding. The 0 rule does not cover it: `now - receipt` goes negative, so a held velocity cannot expire. But NavigationSensors already passes on no stamp older than its last one, so after such a restart nothing reaches the matching. That freeze predates #55: the old code published no /odom then either. If stamps keep rising while the clock jumps back, held velocities are still released by the next pose sample at or after their stamp. Only the expiry of a stopped stream is lost, and only until the clock passes the old receipt times.
+
+### Findings
+- [ ] No issues found. LGTM.
