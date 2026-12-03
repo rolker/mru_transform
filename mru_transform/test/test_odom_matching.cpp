@@ -110,3 +110,24 @@ TEST(OdomMatching, ThrottleDue)
   EXPECT_TRUE(throttleDue(last, 150, 50));
   EXPECT_TRUE(throttleDue(last, 10, 50));  // clock went back
 }
+
+TEST(OdomMatching, ReceiptInTheFutureIsStale)
+{
+  StreamHistory<Sample> s;
+  s.add({0, 0}, 100 * kMs, 600 * kMs);
+  EXPECT_FALSE(s.stale(100 * kMs, 1000 * kMs));
+  EXPECT_TRUE(s.stale(50 * kMs, 1000 * kMs));  // the clock stepped back
+}
+
+TEST(OdomMatching, PruneKeepsTheSampleAtOrBeforeAWaitingStamp)
+{
+  std::deque<Sample> h;
+  for (int i = 0; i < 10; ++i) {
+    insertSorted(h, {i * 100 * kMs, i});
+  }
+  pruneByAge(h, 250 * kMs, 350 * kMs);  // a velocity at 350 still waits
+  ASSERT_FALSE(h.empty());
+  EXPECT_EQ(h.front().id, 3);  // 300: the last sample at or before 350
+  pruneByAge(h, 250 * kMs, std::nullopt);
+  EXPECT_EQ(h.front().id, 7);
+}

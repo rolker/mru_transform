@@ -666,7 +666,8 @@ TEST_F(OdomStampTest, VelocityOlderThanTheLastIsNotPassedOnThroughTheTopics)
 
 TEST_F(OdomStampTest, OdomMaxWaitIsValidatedAndReadOnce)
 {
-  for (double bad : {0.0, -0.1, std::numeric_limits<double>::quiet_NaN(),
+  // 1e-10 s is positive but rounds to 0 ns: refused like 0.
+  for (double bad : {0.0, -0.1, 1e-10, std::numeric_limits<double>::quiet_NaN(),
       std::numeric_limits<double>::infinity()})
   {
     EXPECT_THROW(make({rclcpp::Parameter("odom_max_wait", bad)}), std::invalid_argument) << bad;
@@ -676,6 +677,91 @@ TEST_F(OdomStampTest, OdomMaxWaitIsValidatedAndReadOnce)
   make({rclcpp::Parameter("odom_max_wait", 1.0)});
   EXPECT_FALSE(node_->set_parameter(rclcpp::Parameter("odom_max_wait", 0.5)).successful);
   EXPECT_DOUBLE_EQ(node_->get_parameter("odom_max_wait").as_double(), 1.0);
+}
+
+// A huge odom_max_wait would overflow the nanosecond arithmetic (the history
+// keeps 2 x the wait): it is clamped to 60 s with a WARN that says so.
+TEST_F(OdomStampTest, OdomMaxWaitAboveTheCapIsClampedWithAWarn)
+{
+  for (double huge : {61.0, 5e9, 1e300}) {
+    {
+      std::lock_guard<std::mutex> lock(g_log_mu);
+      g_warnings.clear();
+    }
+    EXPECT_NO_THROW(make({rclcpp::Parameter("odom_max_wait", huge)})) << huge;
+    EXPECT_EQ(warnings_containing("odom_max_wait"), 1u) << huge;
+    EXPECT_EQ(warnings_containing("60"), 1u) << huge;
+    // It behaves as a 60 s wait: a velocity is held, not forced out at once.
+    at(100.0);
+    P(100.0, 1);
+    O(100.0, 1);
+    V(100.2);
+    EXPECT_EQ(seen_.size(), 0u) << huge;
+    // Orientation keeps arriving (not stale) but stays behind the stamp.
+    at(130.0);
+    P(130.0, 2);
+    O(100.1, 2);
+    EXPECT_EQ(seen_.size(), 0u) << huge;
+    at(160.5);
+    O(100.15, 3);
+    EXPECT_EQ(seen_.size(), 1u) << huge;
+    seen_.clear();
+    executor_.reset();
+    mru_.reset();
+    sub_.reset();
+    node_.reset();
+  }
+}
+
+// The node clock steps back to a nonzero time (a system clock step at boot,
+// or /clock restarting) while a velocity waits: a receipt in the future
+// counts as expired, and a stream received "in the future" as stale, so
+// nothing waits for the clock to catch up.
+TEST_F(OdomStampTest, ClockSteppingBackDoesNotHoldTheQueue)
+{
+  make();
+  at(100.0);
+  P(100.0, 1);
+  P(100.4, 2);
+  O(99.9, 1);
+  O(100.0, 2);
+  at(100.21);
+  V(100.2);
+  EXPECT_EQ(seen_.size(), 0u);
+  at(50.0);
+  P(100.5, 3);  // any callback after the step
+  ASSERT_EQ(seen_.size(), 1u) << "held across a backward clock step";
+  EXPECT_NEAR(seen_.back().stamp, 100.2, 1e-6);
+  P(100.7, 4);
+  V(100.6);
+  EXPECT_EQ(seen_.size(), 2u) << "orientation received in the future was waited for";
+}
+
+// A pose stream jumps forward in stamp by more than the history's age
+// (2 x odom_max_wait) while a velocity waits on the other stream, as on a
+// failover to a source whose clock leads: the sample that matches the
+// waiting velocity is not pruned before it publishes.
+TEST_F(OdomStampTest, ForwardStampJumpKeepsTheSampleAWaitingVelocityNeeds)
+{
+  make();
+  at(100.0);
+  P(99.9, 1);
+  P(100.0, 2);
+  for (int j = 0; j <= 2; ++j) {
+    O(100.0 + 0.1 * j, j + 1);  // 100.0, 100.1, 100.2
+  }
+  at(100.21);
+  V(100.2);  // waits for position at or after 100.2
+  EXPECT_EQ(seen_.size(), 0u);
+  at(100.22);
+  for (int j = 0; j <= 3; ++j) {
+    O(101.0 + 0.1 * j, 10 + j);  // jump of 0.8 s
+  }
+  EXPECT_EQ(seen_.size(), 0u);
+  P(100.2, 3);
+  ASSERT_EQ(seen_.size(), 1u);
+  EXPECT_EQ(seen_.back().ori, 3) << "the orientation stamped 100.2 was pruned";
+  EXPECT_EQ(seen_.back().pos, 3);
 }
 
 int main(int argc, char ** argv)
