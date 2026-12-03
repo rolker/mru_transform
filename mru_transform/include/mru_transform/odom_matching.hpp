@@ -64,14 +64,21 @@ bool hasAtOrAfter(const std::deque<T> & history, Nanoseconds stamp)
 }
 
 /// Drop samples more than `max_age` behind the newest, keeping at least two.
+/// With `keep_from` (the oldest stamp a velocity still waits on), the last
+/// sample at or before it and everything after are kept, whatever their age,
+/// so a forward stamp jump cannot prune the sample a waiting velocity needs.
 template<class T>
-void pruneByAge(std::deque<T> & history, Nanoseconds max_age)
+void pruneByAge(
+  std::deque<T> & history, Nanoseconds max_age,
+  std::optional<Nanoseconds> keep_from = std::nullopt)
 {
   if (history.empty()) {
     return;
   }
   const Nanoseconds newest = history.back().stamp;
-  while (history.size() > 2 && newest - history.front().stamp > max_age) {
+  while (history.size() > 2 && newest - history.front().stamp > max_age &&
+    !(keep_from && history[1].stamp > *keep_from))
+  {
     history.pop_front();
   }
 }
@@ -108,8 +115,10 @@ struct StreamHistory
   std::optional<Nanoseconds> last_receipt;  // node clock, newest arrival
 
   /// Add a sample received at `receipt` (node clock; 0 = clock not set yet)
-  /// and prune to `max_age`.
-  void add(T sample, Nanoseconds receipt, Nanoseconds max_age)
+  /// and prune to `max_age`, keeping what `keep_from` needs (pruneByAge).
+  void add(
+    T sample, Nanoseconds receipt, Nanoseconds max_age,
+    std::optional<Nanoseconds> keep_from = std::nullopt)
   {
     if (!samples.empty() && sample.stamp > samples.back().stamp) {
       gaps.push_back(sample.stamp - samples.back().stamp);
@@ -118,7 +127,7 @@ struct StreamHistory
       }
     }
     insertSorted(samples, std::move(sample));
-    pruneByAge(samples, max_age);
+    pruneByAge(samples, max_age, keep_from);
     // A receipt at 0 (sim time before the first /clock) is not a time: keep
     // it out, or the stream would look stale as soon as the clock starts.
     if (receipt != 0) {
@@ -139,9 +148,11 @@ struct StreamHistory
   bool warmingUp() const {return gaps.size() < kMinGaps;}
 
   /// Newest sample received more than `timeout` before `now`.
+  /// Newest sample received more than `timeout` before `now`, or after it
+  /// (the clock stepped back: its age is unknown, so it is not waited for).
   bool stale(Nanoseconds now, Nanoseconds timeout) const
   {
-    return last_receipt && now - *last_receipt > timeout;
+    return last_receipt && (now < *last_receipt || now - *last_receipt > timeout);
   }
 };
 
