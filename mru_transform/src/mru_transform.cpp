@@ -14,8 +14,13 @@
 #include <tf2/utils.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
+#include <vector>
 
 namespace mru_transform{
 
@@ -101,6 +106,11 @@ MRUTransform::MRUTransform(rclcpp::Node::SharedPtr node)
       read_number("map_maximum_height_error", rclcpp::ParameterValue(max_height_error_))
       .value_or(max_height_error_));
 
+    // How long a velocity may wait for the pose nearest its stamp (#55).
+    const double odom_max_wait = validateOdomMaxWait(
+      read_number("odom_max_wait", rclcpp::ParameterValue(0.3)).value_or(0.3));
+    odom_max_wait_ = static_cast<odom_matching::Nanoseconds>(std::llround(odom_max_wait * 1e9));
+
     // These are read once. Refuse a runtime set rather than let it succeed
     // and do nothing.
     set_parameters_handle_ = node_->add_on_set_parameters_callback(
@@ -110,7 +120,7 @@ MRUTransform::MRUTransform(rclcpp::Node::SharedPtr node)
         for (const auto & parameter : parameters) {
           const auto & name = parameter.get_name();
           if (name == "map_origin_latitude" || name == "map_origin_longitude" ||
-            name == "map_maximum_height_error")
+            name == "map_maximum_height_error" || name == "odom_max_wait")
           {
             result.successful = false;
             result.reason = name + " is read once at startup; restart the node to change it";
@@ -131,6 +141,11 @@ MRUTransform::MRUTransform(rclcpp::Node::SharedPtr node)
 
   node_->declare_parameter("odom_topic", odom_topic_);
   node_->get_parameter("odom_topic", odom_topic_);
+
+  // A pose stream whose newest sample was received longer ago than this is
+  // not waited for. NavigationSensors (sensors_, built first) declares it.
+  sensor_timeout_ = rclcpp::Duration::from_seconds(
+    node_->get_parameter("sensor_timeout").as_double()).nanoseconds();
 
 
   // A node reference builds on both distros (Rolling takes NodeInterfaces,
@@ -235,14 +250,15 @@ void MRUTransform::updatePosition(PositionSensor::ValueType position)
   transforms.push_back(map_to_north_up_base_link);
   broadcaster_->sendTransform(transforms);
 
-  // Record latest position under state_mu_ for updateVelocity to compose
-  // into the published Odometry.  Keeps the three callbacks free of a
-  // shared nav_msgs::Odometry member and safe under a MultiThreadedExecutor.
+  // Add to the stamp-matched history (#55) and publish any velocity this
+  // sample completes.
   {
     std::lock_guard<std::mutex> lock(state_mu_);
-    latest_position_map_ = position_map;
-    have_position_ = true;
+    position_history_.add(
+      PositionSample{rclcpp::Time(position.header.stamp).nanoseconds(), position_map},
+      nowNs(), 2 * odom_max_wait_);
   }
+  publishReady();
 }
 
 void MRUTransform::updateOrientation(const OrientationSensor::ValueType &orientation)
@@ -284,7 +300,7 @@ void MRUTransform::updateOrientation(const OrientationSensor::ValueType &orienta
   broadcaster_->sendTransform(transforms);
 
   // Compute angular velocity + covariance in base_frame_ locally, then
-  // commit to state under state_mu_.  Keeps this callback free of the
+  // add the sample to the history under state_mu_.  Keeps this callback free of the
   // shared Odometry mutation the pre-refactor code had.
   //
   // REP-105: angular velocity must be expressed in child_frame_id (body).
@@ -369,15 +385,16 @@ void MRUTransform::updateOrientation(const OrientationSensor::ValueType &orienta
     have_angular = true;
   }
 
+  (void)have_angular;  // every branch above leaves an honest angular value
+
   {
     std::lock_guard<std::mutex> lock(state_mu_);
-    latest_orientation_ = orientation_q;
-    if (have_angular) {
-      latest_angular_body_ = angular_body;
-      latest_angular_cov_body_ = angular_cov_body;
-    }
-    have_orientation_ = true;
+    orientation_history_.add(
+      OrientationSample{rclcpp::Time(orientation.header.stamp).nanoseconds(), orientation_q,
+        angular_body, angular_cov_body},
+      nowNs(), 2 * odom_max_wait_);
   }
+  publishReady();
 }
 
 void MRUTransform::updateVelocity(const VelocitySensor::ValueType &velocity)
@@ -432,11 +449,8 @@ void MRUTransform::updateVelocity(const VelocitySensor::ValueType &velocity)
   linear_body.y = v_out.y();
   linear_body.z = v_out.z();
 
-  // Compose the full Odometry message locally from (a) this velocity's
-  // rotated linear + covariance and (b) a snapshot of the latest position /
-  // orientation / angular state contributed by the other two callbacks under
-  // state_mu_.  The snapshot is taken under the lock and then released — the
-  // publish runs outside the critical section.
+  // Build the twist half of the Odometry here; publishReady() adds the
+  // position, orientation and angular velocity nearest this stamp (#55).
   nav_msgs::msg::Odometry odom;
   odom.header.frame_id = odom_frame_;
   odom.header.stamp = velocity.header.stamp;
@@ -444,8 +458,8 @@ void MRUTransform::updateVelocity(const VelocitySensor::ValueType &velocity)
   // Identity quaternion as the fallback pose orientation in case no
   // orientation sample has been received yet.  The default-constructed
   // quaternion is all-zero and invalid (non-unit); consumers that normalize
-  // or rotate by this field can misbehave.  Overwritten below when
-  // have_orientation_ is true.
+  // or rotate by this field can misbehave.  Overwritten in completeOdometry
+  // when there is an orientation sample.
   odom.pose.pose.orientation.w = 1.0;
   odom.twist.twist.linear = linear_body;
 
@@ -457,22 +471,166 @@ void MRUTransform::updateVelocity(const VelocitySensor::ValueType &velocity)
 
   {
     std::lock_guard<std::mutex> lock(state_mu_);
-    if (have_position_) {
-      odom.pose.pose.position = latest_position_map_;
-    }
-    if (have_orientation_) {
-      odom.pose.pose.orientation = latest_orientation_;
-      odom.twist.twist.angular = latest_angular_body_;
-      for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) {
-          odom.twist.covariance[(i + 3) * 6 + (j + 3)] =
-            latest_angular_cov_body_[i * 3 + j];
-        }
+    PendingOdometry pending{
+      rclcpp::Time(velocity.header.stamp).nanoseconds(), nowNs(), std::move(odom)};
+    auto it = std::upper_bound(pending_odometry_.begin(), pending_odometry_.end(), pending.stamp,
+      [](odom_matching::Nanoseconds stamp, const PendingOdometry & p) {return stamp < p.stamp;});
+    pending_odometry_.insert(it, std::move(pending));
+  }
+  publishReady();
+}
+
+odom_matching::Nanoseconds MRUTransform::nowNs() const
+{
+  return node_->get_clock()->now().nanoseconds();
+}
+
+double MRUTransform::validateOdomMaxWait(double seconds)
+{
+  if (!std::isfinite(seconds) || seconds <= 0.0) {
+    throw std::invalid_argument(
+      "odom_max_wait must be finite and greater than 0 seconds, got " + std::to_string(seconds));
+  }
+  return seconds;
+}
+
+void MRUTransform::completeOdometry(PendingOdometry & pending) const
+{
+  auto & odom = pending.odom;
+  if (const auto * p = odom_matching::nearest(position_history_.samples, pending.stamp)) {
+    odom.pose.pose.position = p->position_map;
+  }
+  if (const auto * o = odom_matching::nearest(orientation_history_.samples, pending.stamp)) {
+    odom.pose.pose.orientation = o->orientation;
+    odom.twist.twist.angular = o->angular_body;
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        odom.twist.covariance[(i + 3) * 6 + (j + 3)] = o->angular_cov_body[i * 3 + j];
       }
     }
   }
+}
 
-  odom_pub_->publish(odom);
+void MRUTransform::publishReady()
+{
+  using odom_matching::Nanoseconds;
+  using odom_matching::throttleDue;
+  constexpr Nanoseconds kLogInterval = 5000000000;  // 5 s
+
+  // Held for the whole run: batches from two callbacks cannot interleave.
+  std::lock_guard<std::mutex> publish_lock(publish_mu_);
+  std::vector<nav_msgs::msg::Odometry> batch;
+  {
+    std::lock_guard<std::mutex> lock(state_mu_);
+    const Nanoseconds now = nowNs();
+
+    // Everything up to the last expired velocity goes out now, in stamp
+    // order, as do the oldest past the queue bound.
+    std::size_t force = pending_odometry_.size() > kMaxPendingOdometry ?
+      pending_odometry_.size() - kMaxPendingOdometry : 0;
+    for (std::size_t i = 0; i < pending_odometry_.size(); ++i) {
+      if (now - pending_odometry_[i].receipt > odom_max_wait_) {
+        force = std::max(force, i + 1);
+      }
+    }
+
+    std::size_t done = 0;
+    for (; done < pending_odometry_.size(); ++done) {
+      auto & pending = pending_odometry_[done];
+      const Nanoseconds stamp = pending.stamp;
+
+      // A velocity older than one already out (out-of-order delivery, or a
+      // failover to a velocity source whose clock lags) is not held: the
+      // nearest samples we have, at once, after the newer one.
+      const bool late = last_published_stamp_ && stamp < *last_published_stamp_;
+
+      struct StreamState {bool ready; bool slow; bool stale; bool warming; bool has_after;};
+      auto assess = [&](const auto & history) {
+          StreamState st{};
+          st.has_after = odom_matching::hasAtOrAfter(history.samples, stamp);
+          st.slow = history.slow(odom_max_wait_);
+          st.stale = history.stale(now, sensor_timeout_);
+          st.warming = history.warmingUp();
+          st.ready = late || !history.delivered() || st.slow || st.stale || st.has_after;
+          return st;
+        };
+      const StreamState streams[2] = {assess(position_history_), assess(orientation_history_)};
+      const char * names[2] = {"position", "orientation"};
+      const bool ready = streams[0].ready && streams[1].ready;
+      if (!ready && done >= force) {
+        break;  // waits; keep stamp order behind it
+      }
+
+      for (int k = 0; k < 2; ++k) {
+        const auto & st = streams[k];
+        const auto & last_receipt = k == 0 ?
+          position_history_.last_receipt : orientation_history_.last_receipt;
+        const auto * nearest_stamp = [&]() -> const Nanoseconds * {
+            if (k == 0) {
+              const auto * p = odom_matching::nearest(position_history_.samples, stamp);
+              return p ? &p->stamp : nullptr;
+            }
+            const auto * o = odom_matching::nearest(orientation_history_.samples, stamp);
+            return o ? &o->stamp : nullptr;
+          }();
+        if (!nearest_stamp || st.has_after || late) {
+          continue;
+        }
+        const double offset = static_cast<double>(*nearest_stamp - stamp) * 1e-9;
+        if (st.stale) {
+          if (throttleDue(stale_warned_[k], now, kLogInterval)) {
+            RCLCPP_WARN(node_->get_logger(),
+              "odom: %s stream is stale (newest sample received %.2f s ago, sensor_timeout %.2f s); "
+              "not waiting for it, publishing with its newest sample (%.3f s from the stamp)",
+              names[k], static_cast<double>(now - *last_receipt) * 1e-9,
+              static_cast<double>(sensor_timeout_) * 1e-9, offset);
+          }
+        } else if (st.slow) {
+          if (throttleDue(slow_logged_[k], now, kLogInterval)) {
+            RCLCPP_DEBUG(node_->get_logger(),
+              "odom: %s stream is slower than odom_max_wait %.2f s; not waiting for it "
+              "(nearest sample %.3f s from the stamp)",
+              names[k], static_cast<double>(odom_max_wait_) * 1e-9, offset);
+          }
+        } else if (!st.ready) {
+          // Forced out by the wait or the queue bound. While the stream's
+          // period is still being learned (its first samples) this is
+          // expected for a slow stream, so DEBUG; after that, WARN.
+          if (throttleDue(forced_warned_[k], now, kLogInterval)) {
+            if (st.warming) {
+              RCLCPP_DEBUG(node_->get_logger(),
+                "odom: no %s sample at or after the velocity stamp within odom_max_wait %.2f s "
+                "while its rate is still being learned; nearest sample %.3f s from the stamp",
+                names[k], static_cast<double>(odom_max_wait_) * 1e-9, offset);
+            } else {
+              RCLCPP_WARN(node_->get_logger(),
+                "odom: no %s sample at or after the velocity stamp within odom_max_wait %.2f s "
+                "(or %zu velocities waiting); publishing with the nearest, %.3f s from the stamp",
+                names[k], static_cast<double>(odom_max_wait_) * 1e-9, kMaxPendingOdometry, offset);
+            }
+          }
+        }
+      }
+      if (late && throttleDue(late_logged_, now, kLogInterval)) {
+        RCLCPP_DEBUG(node_->get_logger(),
+          "odom: velocity stamp %.3f s older than one already published; publishing it at once",
+          static_cast<double>(*last_published_stamp_ - stamp) * 1e-9);
+      }
+
+      completeOdometry(pending);
+      batch.push_back(std::move(pending.odom));
+      if (!last_published_stamp_ || stamp > *last_published_stamp_) {
+        last_published_stamp_ = stamp;
+      }
+    }
+    pending_odometry_.erase(pending_odometry_.begin(),
+      pending_odometry_.begin() + static_cast<std::ptrdiff_t>(done));
+  }
+
+  // Outside state_mu_, still under publish_mu_.
+  for (const auto & odom : batch) {
+    odom_pub_->publish(odom);
+  }
 }
 
 void MRUTransform::resetMapFrameService(const std_srvs::srv::Trigger::Request::SharedPtr request,
