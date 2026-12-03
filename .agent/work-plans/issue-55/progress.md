@@ -67,3 +67,11 @@ issue: 55
 **Decided-by**: host (orchestrator: the actions are the plan's to settle; scope unchanged. Host direction for the plan, listed for the owner's veto: in the velocity-first case, hold the odometry until the pose for that stamp arrives (bounded wait, one message per velocity, so the /odom rate is unchanged), because publishing the nearest older sample is the defect itself; state the stamp-match tolerance and what happens when no matching pose ever arrives)
 **After**: issue-actions
 **Decision**: proceed
+
+## Plan Authored
+**Status**: complete
+**When**: 2026-12-03 16:55 -05:00
+**By**: Claude Code Agent (claude-sonnet-5-5)
+**Plan**: `.agent/work-plans/issue-55/plan.md` at `96caee1`
+
+Stamp-matched bounded history per stream in plain C++. In the velocity-first case the odometry is held until the pose for its stamp arrives (match within `odom_match_tolerance` 0.05 s, wait at most `odom_max_wait` 0.25 s, queue of 8), one `/odom` per velocity, rate unchanged. If no matching pose arrives the odometry is dropped with a throttled WARN, because publishing an older pose under a fresh stamp is the defect. A new six-order node-level gtest and an `asv_sim_loop_check` re-run verify it. Owner veto points are listed under Open Questions in the plan.
