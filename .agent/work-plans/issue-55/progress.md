@@ -233,3 +233,46 @@ The must-fix from round 1 is resolved: no tolerance, nearest sample, never dropp
 **Plan**: `.agent/work-plans/issue-55/plan.md` at `5332a14`
 
 Round-2 revision: a velocity is not held for a stream that is never-delivered, slow (observed period above `odom_max_wait`, DEBUG only) or stale (newest sample received more than `sensor_timeout` ago, throttled WARN); histories are capped by age (2 x `odom_max_wait`), not count; publish order is kept by a dedicated `publish_mu_`; tests run on a controllable clock and add the 1 Hz, stopped-stream, both-sign clock-offset (also beyond the wait), 200 Hz and order cases; per-boat expected latency is stated for the README and PR.
+
+## Plan Review
+**Status**: complete
+**When**: 2026-12-03 17:12 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Verdict**: ready
+**Dispatch**: resumed (agent a3ad8bd985bf8037a, resume 2 of 3)
+
+**Issue**: #55 — /odom pose can lag its stamp by one navigation period
+**Plan**: `.agent/work-plans/issue-55/plan.md` at `5332a14`
+**Branch**: `feature/issue-55`
+
+Round 3. A narrow check of the round-2 actions (Plan Review fe6ac9b) against the revision, plan 5332a14 (Plan Authored 3291830). Entries before fe6ac9b were not re-read.
+
+### Evaluation
+
+| Dimension | Verdict | Notes |
+|---|---|---|
+| Scope | Good | Unchanged. |
+| Issue alignment | Good | Every round-2 action is addressed. |
+| File targeting | Good | Unchanged. |
+| Consequences | Good | Steady-state latency is stated per boat. Slow and stale streams are not held. |
+| Principle alignment | Good | No new parameter; reuses `sensor_timeout`. Tests are on a controllable clock. |
+| ADR compliance | Good | ADR-0013 only. |
+| ROS conventions | Good | Read-once parameter, sim-time-aware clocks. |
+
+### Round-2 actions checked
+
+1. **Slow stream** (median of the last 8 stamp gaps > `odom_max_wait`): met. A 1 Hz stream is not held and logs at DEBUG only. The median resists jitter and the occasional dropped sample.
+2. **Stale stream** (newest receipt older than `sensor_timeout` on the node clock): met. Using receipt time rather than the stamp means a source clock offset cannot make a live stream look stale. It reads the existing parameter that `NavigationSensors` declares, and adds none.
+3. **Age-capped history** (0.6 s behind the newest, at least two kept): met. It holds about 120 samples at 200 Hz and still keeps the sample before the stamp at 1 Hz.
+4. **Tests**: met. They run on sim time with no sleeps. They cover a 1 Hz stream with no hold and no WARN, a stopped stream before and after `sensor_timeout`, clock offset in both directions (both less and more than the wait), 200 Hz orientation, and publish order.
+5. **Lock order**: no deadlock. `publish_mu_` is taken only in `publishReady()`, always before `state_mu_`. No path takes `state_mu_` and then `publish_mu_`: the callbacks release `state_mu_` after pushing their sample, before they call `publishReady()`, and `resetMapFrameService` and `shouldWarnFarFromOrigin` take `state_mu_` alone. `odom_pub_->publish` does not call subscriber callbacks synchronously, so publishing while holding `publish_mu_` cannot re-enter. Building and publishing each batch is serialized, so batches cannot interleave.
+
+### Notes for implementation (non-blocking)
+
+- Before 8 gaps have been seen (the first about 8 s of a 1 Hz stream), the slow rule has no median. Those messages are held up to 0.3 s and can raise the after-the-wait WARN. Either use the median of the gaps seen so far (two or more), or accept this startup transient and say so in the README.
+- A velocity whose stamp is older than one already published (out-of-order delivery, or a failover to a velocity source with a lagging clock) will publish after a newer stamp. Ordering is kept within the queue, not across this case. A one-line README note is enough.
+- After a failover, the stamp gaps can mix two sources' clocks in one history, which can skew the median for up to 8 samples. This is harmless: the effect is at most a briefly held or unheld message.
+
+### Summary
+
+All round-2 asks are met, and the lock order is sound. The plan is ready for implementation.
