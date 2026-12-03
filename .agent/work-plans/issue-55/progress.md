@@ -224,3 +224,12 @@ The must-fix from round 1 is resolved: no tolerance, nearest sample, never dropp
 **Decided-by**: host (orchestrator: round-1 must-fix resolved; take the round-2 review's latency fixes, the history cap by age, its missing tests with a controllable clock, and the publish-order note. Second host revise in a row: the next plan checkpoint answer, if not proceed, is the owner's)
 **After**: plan
 **Decision**: revise
+
+## Plan Authored
+**Status**: complete
+**When**: 2026-12-03 17:11 -05:00
+**By**: Claude Code Agent (claude-sonnet-5-5)
+**Dispatch**: resumed (agent a0ee4cd8b11ef6155, resume 2 of 3)
+**Plan**: `.agent/work-plans/issue-55/plan.md` at `5332a14`
+
+Round-2 revision: a velocity is not held for a stream that is never-delivered, slow (observed period above `odom_max_wait`, DEBUG only) or stale (newest sample received more than `sensor_timeout` ago, throttled WARN); histories are capped by age (2 x `odom_max_wait`), not count; publish order is kept by a dedicated `publish_mu_`; tests run on a controllable clock and add the 1 Hz, stopped-stream, both-sign clock-offset (also beyond the wait), 200 Hz and order cases; per-boat expected latency is stated for the README and PR.
