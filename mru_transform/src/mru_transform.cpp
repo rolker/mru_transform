@@ -107,8 +107,15 @@ MRUTransform::MRUTransform(rclcpp::Node::SharedPtr node)
       .value_or(max_height_error_));
 
     // How long a velocity may wait for the pose nearest its stamp (#55).
-    const double odom_max_wait = validateOdomMaxWait(
-      read_number("odom_max_wait", rclcpp::ParameterValue(0.3)).value_or(0.3));
+    const double requested_wait =
+      read_number("odom_max_wait", rclcpp::ParameterValue(0.3)).value_or(0.3);
+    const double odom_max_wait = validateOdomMaxWait(requested_wait);
+    if (odom_max_wait != requested_wait) {
+      RCLCPP_WARN(node_->get_logger(),
+        "odom_max_wait %g s is above the %.0f s limit; using %.0f s", requested_wait,
+        kMaxOdomMaxWait, odom_max_wait);
+    }
+    // At most 60 s, so 2 x odom_max_wait_ (the history's age) cannot overflow.
     odom_max_wait_ = static_cast<odom_matching::Nanoseconds>(std::llround(odom_max_wait * 1e9));
 
     // These are read once. Refuse a runtime set rather than let it succeed
@@ -256,7 +263,7 @@ void MRUTransform::updatePosition(PositionSensor::ValueType position)
     std::lock_guard<std::mutex> lock(state_mu_);
     position_history_.add(
       PositionSample{rclcpp::Time(position.header.stamp).nanoseconds(), position_map},
-      nowNs(), 2 * odom_max_wait_);
+      nowNs(), 2 * odom_max_wait_, oldestPendingStamp());
   }
   publishReady();
 }
@@ -392,7 +399,7 @@ void MRUTransform::updateOrientation(const OrientationSensor::ValueType &orienta
     orientation_history_.add(
       OrientationSample{rclcpp::Time(orientation.header.stamp).nanoseconds(), orientation_q,
         angular_body, angular_cov_body},
-      nowNs(), 2 * odom_max_wait_);
+      nowNs(), 2 * odom_max_wait_, oldestPendingStamp());
   }
   publishReady();
 }
@@ -480,6 +487,14 @@ void MRUTransform::updateVelocity(const VelocitySensor::ValueType &velocity)
   publishReady();
 }
 
+std::optional<odom_matching::Nanoseconds> MRUTransform::oldestPendingStamp() const
+{
+  if (pending_odometry_.empty()) {
+    return std::nullopt;
+  }
+  return pending_odometry_.front().stamp;  // sorted by stamp
+}
+
 odom_matching::Nanoseconds MRUTransform::nowNs() const
 {
   return node_->get_clock()->now().nanoseconds();
@@ -487,11 +502,12 @@ odom_matching::Nanoseconds MRUTransform::nowNs() const
 
 double MRUTransform::validateOdomMaxWait(double seconds)
 {
-  if (!std::isfinite(seconds) || seconds <= 0.0) {
+  // At least 1 ns once rounded, or every velocity would be forced out at once.
+  if (!std::isfinite(seconds) || seconds * 1e9 < 0.5) {
     throw std::invalid_argument(
-      "odom_max_wait must be finite and greater than 0 seconds, got " + std::to_string(seconds));
+      "odom_max_wait must be finite and at least 1 ns, got " + std::to_string(seconds));
   }
-  return seconds;
+  return std::min(seconds, kMaxOdomMaxWait);
 }
 
 void MRUTransform::completeOdometry(PendingOdometry & pending) const
@@ -532,7 +548,9 @@ void MRUTransform::publishReady()
     std::size_t force = pending_odometry_.size() > kMaxPendingOdometry ?
       pending_odometry_.size() - kMaxPendingOdometry : 0;
     for (std::size_t i = 0; i < pending_odometry_.size(); ++i) {
-      if (now - pending_odometry_[i].receipt > odom_max_wait_) {
+      // A receipt in the future (the clock stepped back) counts as expired.
+      const Nanoseconds age = now - pending_odometry_[i].receipt;
+      if (age < 0 || age > odom_max_wait_) {
         force = std::max(force, i + 1);
       }
     }
@@ -603,18 +621,19 @@ void MRUTransform::publishReady()
           // Forced out by the wait or the queue bound. While the stream's
           // period is still being learned (its first samples) this is
           // expected for a slow stream, so DEBUG; after that, WARN.
-          if (throttleDue(forced_warned_[k], now, kLogInterval)) {
-            if (st.warming) {
+          // Separate throttles, so a startup DEBUG cannot delay a real WARN.
+          if (st.warming) {
+            if (throttleDue(warmup_logged_[k], now, kLogInterval)) {
               RCLCPP_DEBUG(node_->get_logger(),
                 "odom: no %s sample at or after the velocity stamp within odom_max_wait %.2f s "
                 "while its rate is still being learned; nearest sample %.3f s from the stamp",
                 names[k], static_cast<double>(odom_max_wait_) * 1e-9, offset);
-            } else {
-              RCLCPP_WARN(node_->get_logger(),
-                "odom: no %s sample at or after the velocity stamp within odom_max_wait %.2f s "
-                "(or %zu velocities waiting); publishing with the nearest, %.3f s from the stamp",
-                names[k], static_cast<double>(odom_max_wait_) * 1e-9, kMaxPendingOdometry, offset);
             }
+          } else if (throttleDue(forced_warned_[k], now, kLogInterval)) {
+            RCLCPP_WARN(node_->get_logger(),
+              "odom: no %s sample at or after the velocity stamp within odom_max_wait %.2f s "
+              "(or %zu velocities waiting); publishing with the nearest, %.3f s from the stamp",
+              names[k], static_cast<double>(odom_max_wait_) * 1e-9, kMaxPendingOdometry, offset);
           }
         }
       }

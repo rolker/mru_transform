@@ -48,7 +48,11 @@ public:
   /// drive the decision with injected times.
   bool shouldWarnFarFromOrigin(double x, double y, FarFromOriginWarning::Clock::time_point now);
 
-  /// Validate odom_max_wait (seconds): finite and > 0, else invalid_argument.
+  /// Largest odom_max_wait (s); a larger value is clamped to it.
+  static constexpr double kMaxOdomMaxWait = 60.0;
+
+  /// Validate odom_max_wait (seconds): finite and at least 1 ns, else
+  /// invalid_argument; above kMaxOdomMaxWait it is clamped to it.
   static double validateOdomMaxWait(double seconds);
 
 private:
@@ -121,6 +125,8 @@ private:
   /// Fill odom's pose and angular twist from the samples nearest its stamp.
   void completeOdometry(PendingOdometry & pending) const;  // state_mu_ held
   odom_matching::Nanoseconds nowNs() const;
+  /// Stamp of the oldest waiting velocity, if any (state_mu_ held).
+  std::optional<odom_matching::Nanoseconds> oldestPendingStamp() const;
 
   mutable std::mutex state_mu_;
   std::mutex publish_mu_;
@@ -133,6 +139,7 @@ private:
   // Per-instance log throttles (node clock), index 0 position, 1 orientation.
   std::array<std::optional<odom_matching::Nanoseconds>, 2> stale_warned_;
   std::array<std::optional<odom_matching::Nanoseconds>, 2> forced_warned_;
+  std::array<std::optional<odom_matching::Nanoseconds>, 2> warmup_logged_;
   std::array<std::optional<odom_matching::Nanoseconds>, 2> slow_logged_;
   std::optional<odom_matching::Nanoseconds> late_logged_;
 
