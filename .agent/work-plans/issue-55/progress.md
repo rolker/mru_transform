@@ -151,3 +151,68 @@ The structure is sound: stamp-matched history in plain C++, held velocities, and
 **Plan**: `.agent/work-plans/issue-55/plan.md` at `6237693`
 
 Revised after Plan Review 4119532 and checkpoint b08e3a1. No fixed tolerance and no drop: a velocity is held (at most `odom_max_wait`, 0.3 s) until position and orientation each have a sample at or after its stamp, then published with the nearest sample (not interpolated, reason in the plan); after the wait or on queue overflow it publishes with the newest older sample and a throttled WARN. A stream that never delivered keeps today's behaviour (no hold, defaults). The field-feed facts (bizzyboat, echoboat, failover clock offsets, unverified feeds) moved into the approach, and the tests add the half-period-offset and constant-clock-offset cases asserting the rate is kept.
+
+## Plan Review
+**Status**: complete
+**When**: 2026-12-03 17:10 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Verdict**: needs-work
+**Dispatch**: resumed (agent a3ad8bd985bf8037a, resume 1 of 3)
+
+**Issue**: #55 — /odom pose can lag its stamp by one navigation period
+**Plan**: `.agent/work-plans/issue-55/plan.md` at `6237693`
+**Branch**: `feature/issue-55`
+
+Round 2. This round reads only the entries after Plan Review 4119532: the Checkpoint b08e3a1 (host direction) and the revised plan 6237693 (Plan Authored 81b23e0).
+
+### Evaluation
+
+| Dimension | Verdict | Notes |
+|---|---|---|
+| Scope | Good | Same six files, single PR. |
+| Issue alignment | Good | Follows the Checkpoint direction point by point. Serves line is unchanged and acceptable. |
+| File targeting | Good | Unchanged. |
+| Consequences | Needs work | The round-1 must-fix is resolved. A new latency cost on slow or stopped pose streams is not stated or bounded well (findings 1 and 2). |
+| Principle alignment | Good | Nearest rather than interpolation is justified and its residual error is documented. Prior art is unchanged. |
+| ADR compliance | Good | ADR-0013 only. |
+| ROS conventions | Good | Read-once validated parameter; REP-105 frames unchanged. |
+
+### Round-1 must-fix: resolved
+
+- **bizzyboat FCU** (10 Hz attitude out of phase): with no tolerance, the nearest sample is chosen once a sample at or after the stamp exists. The wait is at most one attitude period (about 0.1 s), and nothing is dropped.
+- **echoboat** (4 to 10 Hz `imu/data`, receipt stamps): the wait is at most 0.25 s, within the 0.3 s bound, and nothing is dropped.
+- **Per-stream failover and clock offset**: the message is never dropped. If the pose clock runs ahead of velocity, the velocity is ready at once. If it lags, the wait ends after 0.3 s and the newest sample is used with a WARN. Either way the rate is kept.
+- The nearest-not-first rule (round-1 finding 5) is adopted and has its own test.
+
+### Findings
+
+1. **[Consequences] A slow pose stream adds latency to every `/odom` and warns continuously.**
+   - The hold lasts until each stream has a sample at or after the velocity stamp. With a 1 Hz stream, for example an NMEA heading on molab or lr30 (unverified rates), almost every velocity waits the full 0.3 s and is then force-published with the older sample and the "after the wait" WARN.
+   - The result is today's pose plus 0.3 s of latency on the twist the Nav2 controller reads, with a throttled WARN forever in a normal configuration.
+   - At 4 Hz, the echoboat case, every message is delayed by up to 0.25 s, about 0.125 s on average.
+   - The plan's latency note ("can be held up to 0.3 s") does not say the hold is in steady state on boats like these.
+   - Suggested resolution, the planner's call: do not hold for a stream whose observed period is longer than `odom_max_wait`. Estimate the period from its history; at 1 Hz the wait cannot gain anything, so publish with the nearest sample at once. Make the timeout message DEBUG, or a one-time INFO, for a stream that is merely slow, and keep WARN for a stream that has stopped (finding 2).
+   - State in the README and the PR: the added latency is up to one period of the slowest pose stream, capped at `odom_max_wait`.
+2. **[Consequences] A stopped stream adds 0.3 s to every `/odom` indefinitely.**
+   - When a stream stops and no fallback takes over, for example the FCU attitude on bizzyboat dies while position and velocity continue, `NavigationSensors` simply stops calling `updateOrientation`. The plan's "never delivered" exemption does not apply, because the stream delivered before.
+   - Every velocity then waits the full 0.3 s and reuses the newest sample, so 0.3 s of latency is added for as long as the stream is out.
+   - Suggested resolution: treat a stream whose newest sample is older than about `sensor_timeout` (already a parameter, default 1 s) as absent. Publish at once with the newest value, as today, with a throttled WARN that it is stale.
+3. **[Tests] Add cases for the two findings above, and for timing:**
+   - A 1 Hz orientation stream: `/odom` is not delayed by 0.3 s per message after the rule settles, and the rate is kept.
+   - A stopped stream: after the stale threshold, velocities publish without the hold.
+   - Clock offset in both signs, including an offset larger than `odom_max_wait`: latency stays within the bound.
+   - The wait and staleness need a controllable node clock (sim time / `/clock`, as `test_map_origin` does), or the suite sleeps for real.
+4. **[Approach detail] History cap.** 64 samples cover only about 0.32 s at the 200 Hz rate SBG `imu/data` can reach (bizzyboat `sbg_ellipse_d.yaml`: `log_imu_data: 1`, 200 Hz). That is barely more than the 0.3 s wait plus the "last before the stamp" sample. Cap the history by age (for example 2 × `odom_max_wait`, or `sensor_timeout`) rather than by count, or size it for 200 Hz. Memory is no concern: a 32-deep queue of `Odometry` is about 25 KB.
+5. **[Minor]** Messages are published after unlocking. Under a MultiThreadedExecutor, two callbacks can then publish their batches in interleaved order. Publish under a separate publish mutex, or note that the node runs single-threaded.
+
+### Summary
+
+The must-fix from round 1 is resolved: no tolerance, nearest sample, never dropped, and the rate is kept on bizzyboat, echoboat and mixed-source failover. Two latency costs are left open. A pose stream slower than about 3 Hz, and a stream that stopped with no fallback, each add up to 0.3 s to every `/odom` with a constant WARN. Both have small fixes: skip the hold for slow or stale streams, and use separate log levels. Add tests for each. After that the plan is ready.
+
+### Recommended Actions
+
+- [ ] Skip the hold for a stream whose observed period exceeds `odom_max_wait`. Use the nearest sample at once, and log at DEBUG or once at INFO, not as a continuous WARN.
+- [ ] Treat a stream whose newest sample is older than `sensor_timeout` as absent. Publish at once with the newest value and a throttled stale WARN.
+- [ ] Add tests for a 1 Hz stream, a stopped stream, and clock offset in both signs (including one beyond `odom_max_wait`), with a controllable clock.
+- [ ] Cap the histories by age, or size them for 200 Hz orientation.
+- [ ] State the steady-state latency (up to the slowest pose stream's period, capped at `odom_max_wait`) in the README and the PR.
