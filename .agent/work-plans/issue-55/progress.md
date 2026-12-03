@@ -431,3 +431,27 @@ Codex flagged five findings as must-fix. Weighed against the code, none breaks t
 - [x] (needs owner decision) Map reset leaves the old-origin history — `mru_transform/src/mru_transform.cpp` (deferred: predates this PR; the host drafts a follow-up issue for the owner's design choice, per the Checkpoint)
 
 Tests first: on the previous code (head `74037a7` with these tests), 4 node tests failed (OdomMaxWaitIsValidatedAndReadOnce, OdomMaxWaitAboveTheCapIsClampedWithAWarn, ClockSteppingBackDoesNotHoldTheQueue, ForwardStampJumpKeeps..., the last with "the orientation stamped 100.2 was pruned"). The helper tests need the new `pruneByAge` argument, so c44ace0 alone does not build test_odom_matching. b7be8ba corrects the clamp test's setup (sensor_timeout above the wait) after its first run against the new code. Verification (Rolling, hosted layers only sourced): `colcon build/test --packages-select mru_transform --parallel-workers 4` gave 126 tests, 0 errors, 0 failures (test_odom_stamp_alignment 18/18, test_odom_matching 9/9), with no new warnings. One live `asv_sim_loop_check --noise zero` run, ROS_DOMAIN_ID 77, on this install (asv_sim, asv_helm and marine_simulation from origin/rolling in a scratch overlay): exit 0, all checks held, odom vs /tf `200 samples, aligned 200, one_period_late 0, one_period_early 0, other 0`. No processes left; scratch removed. Not pushed.
+
+## Local Review
+**Status**: complete
+**When**: 2026-12-03 18:38 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Verdict**: approved
+**Dispatch**: resumed (agent ab130f828b9719368, resume 2 of 3)
+
+**PR**: #56 at `9800302`
+**Depth**: Deep (reason: narrow fix-round check per handoff: the fix diff since f410130 answering Integrated Review 6319e5b, commits c44ace0, b7be8ba, 3467bad, ed05ede)
+**Must-fix**: 0 | **Suggestions**: 0
+
+Cross-model: skipped per handoff (the PR's one cold read is done). CI on 9800302 passed on both build-and-test (jazzy) and build-and-test (rolling). Locally: Rolling colcon build/test mru_transform, 126 tests, 0 failures; cppcheck clean.
+
+Each fix checked against its finding:
+- **Bounds on odom_max_wait**: values below 0.5 ns, NaN and infinity are refused. Anything above 60 s is clamped with a WARN, so `2 * odom_max_wait_` and `llround` stay in range (1e300 and 5e9 come out at 60 s).
+- **Negative age**: it is handled in both places. A pending velocity whose receipt lies in the future counts as expired, and `stale()` is true when `now < last_receipt`. The clock-0 rule still runs first, because `clock_unset` makes every stream ready.
+- **Pruning floor**: `pruneByAge` stops popping once `history[1].stamp > keep_from`, so it keeps the last sample at or before the oldest waiting stamp. `keep_from` comes from `oldestPendingStamp()` under state_mu_. Growth is bounded by the wait (60 s at most) and by the 32-velocity queue.
+- **Throttles**: `warmup_logged_` and `forced_warned_` are separate, so a warm-up DEBUG can no longer delay the first real WARN.
+- **README**: the one-message promise is gone, and the new paragraphs on clock steps and the bounds match the code.
+- **Map reset**: `resetMapFrameService` is untouched by this diff, so its behaviour is unchanged. It stays deferred to the follow-up issue.
+
+### Findings
+- [ ] No issues found. LGTM.
