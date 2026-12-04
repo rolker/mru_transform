@@ -140,3 +140,13 @@ PR body checked against code and progress: 11 cherry-picks with `-x` trailers ma
 - [ ] (note) Settle CI (jazzy job) before merge
 
 Must-fix: 0. False positives: 0.
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-04 09:59 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: owner
+**After**: findings
+**Decision**: merge
+
+Owner chose "Merge". Open items deferred: S1 twist-rotation lag (parked in the owner's inbox), S2 map-reset history (already rolker/mru_transform#57), README 709eb53 forward-port (pickerel). Jazzy CI passed at 7fbea6b.
