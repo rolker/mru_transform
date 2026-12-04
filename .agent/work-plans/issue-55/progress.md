@@ -65,3 +65,13 @@ The backport is exactly rolling's #55 tree, built and tested on Jazzy; ready. Ad
 - [ ] Add one README-only commit on `feature/issue-55` correcting the echoboat latency row as in finding 1 (source: the #55 bag-check comment; caveat: izzyboat 2025, not current BizzyBoat).
 - [ ] PR body: first delivery to jazzy; the 11 picks are verbatim; the README commit is jazzy-first and is to be forward-ported to rolling (pickerel).
 - [ ] Leave a note on #55 (or a rolling follow-up) for that forward-port.
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-04 09:49 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (plan review: ready; one docs addition agreed with the host's lean)
+**After**: plan
+**Decision**: proceed
+
+Implement = one README-only commit after the 11 verbatim picks, as the Plan Review specifies: keep the "up to one period" bound; replace the echoboat row's ~0.125 s average with the measured fixed phase (IMU stamp 0.075-0.08 s from position/velocity, typical added latency under ~0.1 s; about one period only around a dropped IMU sample, 0.15-0.43% of gaps > 0.3 s; 0.5-0.6 s gaps hit the 0.3 s odom_max_wait cap with a WARN), as a separate izzyboat-measured row; leave the bizzyboat FCU 10 Hz row as is; caveats (izzyboat April 2025, mavros 6.4-7 Hz, not current BizzyBoat; derived from header stamps, not a measured /odom delay); source = the bag-check comment the host posts on #55. Records nit noted: the plan entry's **When** (14:50 -04:00) is wrong; the commit was 09:44 -05:00.
