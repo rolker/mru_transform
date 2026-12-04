@@ -47,9 +47,12 @@ Nothing is dropped and the rate is unchanged, and messages go out in stamp order
 | asv_sim, VRX, ben on posmv | one source, matching stamps | none (the pose arrives with or before the velocity) to a few ms |
 | SBG at 50 to 200 Hz | fast attitude | at most 20 ms |
 | bizzyboat on the FCU | 10 Hz `mavros/imu/data`, out of phase | up to 0.1 s, about 0.05 s on average |
-| seafloor echoboat | `imu/data` at 4 to 10 Hz | up to 0.25 s, about 0.125 s on average |
+| seafloor echoboat | `imu/data` at 4 to 10 Hz | up to 0.25 s (one period at 4 Hz); the average depends on the phase between feeds, see the next row |
+| izzyboat mavros, measured (see below) | `imu/data` at 6.4 to 7 Hz, stamp trails the position by a near-fixed 0.075 to 0.08 s | typically under about 0.1 s; about one period (0.15 to 0.25 s) only around a dropped IMU sample; a gap of 0.5 to 0.6 s reaches the `odom_max_wait` cap with a `WARN` |
 | 1 Hz streams (NMEA heading on molab, lr30) | slow | none (not waited for) |
 | a stream that stopped | stale | none after `sensor_timeout`; up to `odom_max_wait` per message before |
+
+The izzyboat row comes from the bag check in the [comment on issue #55](https://github.com/rolker/mru_transform/issues/55#issuecomment-7414905047): two rosbag2 recordings from 2025-04-15 (1952 s and 5375 s) of `/izzy/mavros` `global_position/raw/fix`, `imu/data` and `global_position/raw/gps_vel`. All three run at 6.4 and 7.0 Hz, with a median stamp gap of 0.14 to 0.16 s. Position and velocity share a stamp (the same GPS message); the IMU stamp trails it by a median of 0.075 to 0.08 s (p95 0.085 to 0.089 s, max 0.135 s). IMU gaps over 0.3 s are 0.43 % and 0.15 % of samples, about one every 40 s and every 100 s. This is izzyboat from April 2025, not the current BizzyBoat, whose 2026 bags carry only `/bizzy/odom`, so the "bizzyboat on the FCU" row above is not verified by it (the measured mavros rate is 6.4 to 7 Hz, not 10 Hz). The figures come from header stamps, not from a measured `/odom` delay.
 
 Unverified feeds (ben's `oem` fallback, lr30 sentence rates, molab AIS) should be checked in a bag (`ros2 topic delay`, or the header stamps) to place them in this table.
 
