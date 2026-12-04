@@ -120,3 +120,23 @@ Codex (6 findings, judged): its 4 "must-fix" items are rolling design, identical
 **Decision**: publish
 
 S1 (twist rotation lags heading in a turn) and S2 (map-frame reset leaves old-origin history) are rolling's design, identical on both branches, not regressions: parked to the owner's inbox as follow-ups for both branches.
+
+## Integrated Review
+**Status**: complete
+**When**: 2026-12-04 09:56 -05:00
+**By**: Claude Code Agent (claude-sonnet-5-5)
+**Verdict**: no new findings; ready for owner review
+
+**PR**: rolker/mru_transform#58 at `86a9709`
+**Sources**: round-1 local pre-push review (98c0206); publish checkpoint (86a9709); GitHub PR comments and reviews (none: 0 reviews, 0 comments, 0 inline). No Copilot review requested.
+**CI**: repo has CI (.github/workflows/ci.yml). build-and-test (jazzy) IN_PROGRESS at triage time; build-and-test (rolling) SKIPPED. Pending, unsettled.
+
+PR body checked against code and progress: 11 cherry-picks with `-x` trailers match the listed SHAs; 126 tests / 9 + 18 / cppcheck match the Local Review entry; WARN throttle and odom_max_wait validation present in mru_transform.cpp. One wording note: odom_max_wait defaults to 0.3 s but is configurable (limit 60 s), so "0.3 s cap" is the default cap.
+
+### Findings
+- [ ] (suggestion, parked) S1 twist rotation lags heading in a turn: follow-up for both branches (carried from round 1)
+- [ ] (suggestion, parked) S2 reset_map_frame leaves old-origin history: follow-up for both branches (carried from round 1)
+- [ ] (note) README commit 709eb53 must be forward-ported to rolling
+- [ ] (note) Settle CI (jazzy job) before merge
+
+Must-fix: 0. False positives: 0.
