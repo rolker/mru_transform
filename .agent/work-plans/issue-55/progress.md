@@ -482,3 +482,11 @@ Deferred note, not an action item: after a map reset, the position history and p
 ### Findings
 
 ### False positives
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-03 20:05 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: owner ("Merge now (Recommended)")
+**After**: merge
+**Decision**: merge
