@@ -26,3 +26,42 @@ Plan: backport rolling's #55 fix (PR 56) to jazzy as 11 `cherry-pick -x` commits
 - Vessel-visible behaviour change: /odom pose is now matched to the velocity's stamp instead of the latest arrival, so a velocity can be held up to `odom_max_wait` waiting for a pose sample (no drop, no rate change, stamp order). Added latency is up to one pose period of the slowest pose stream faster than `odom_max_wait`. A stalled or 1 Hz stream is not waited for. A node clock reading 0 or stepping back does not hold the queue. After a failover to a device with an offset clock, the pose content can differ by up to that offset.
 - README latency table: the echoboat row says up to 0.25 s (about 0.125 s average). Bag evidence (izzyboat 2025, `/home/roland/agent_workspace/.agent/scratchpad/mru_odom_latency/results.md`): stamp gaps median 0.14-0.16 s at 6.4-7 Hz, gaps > 0.3 s rare (0.15-0.43%), pose-vs-newest-orientation offset median 0.075-0.080 s, max 0.136 s, so typical added latency is under about 0.1 s, not 0.25 s. The README text carried over verbatim; it needs a correction note (on jazzy and rolling) for that row. Left unchanged here because the commits are plain picks; the Plan Review should decide whether to amend in this PR or follow up.
 - Open for the host: PR body should state that jazzy had no OdomStamp code before this, so this is a first delivery, not a refresh.
+
+## Plan Review
+**Status**: complete
+**When**: 2026-12-04 09:47 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Verdict**: ready
+
+**Issue**: #55 — /odom pose can lag its stamp by one navigation period
+**Plan**: the `## Plan Authored` entry in `.agent/work-plans/issue-55/progress.md` at `f5d0834` (no `plan.md`: a pure backport)
+**Branch**: `feature/issue-55` (jazzy backport of rolling PR 56)
+**Serves**: none written in the plan; the Issue Review's line stands (no project goals document; correctness fix for `/odom` consumers, part of rolker/unh_marine_autonomy#415)
+
+### Evaluation
+
+| Dimension | Verdict | Notes |
+|---|---|---|
+| Scope | Good | 11 `cherry-pick -x` commits, 7 files. Checked: every pick carries its `(cherry picked from commit ...)` trailer, in rolling order, and `git diff dfa0ca9 origin/rolling -- . ':!.agent'` is empty, so the jazzy tree outside `.agent/` now equals rolling exactly. |
+| Issue alignment | Good | Delivers the fix and both tests from PR 56. Build on Jazzy, 3 warnings = baseline, 126 tests 0 failures, the two new tests pass. The one open item the plan raised (README latency row) is decided below. |
+| File targeting | Good | No hand edits beyond the picks; workspace records stay out of the picks. |
+| Consequences | Good | Vessel-visible change stated (velocity held up to `odom_max_wait`, no drop, no rate change, failover-offset effect). PR body to say this is a first delivery to jazzy. Rolling must receive the README commit below. |
+| Principle alignment | Good | Test what breaks: tests come with the picks. One current design: no project design doc; README carries the behaviour. |
+| ADR compliance | Good | ADR-0013 timeline kept. Minor record error, finding 2. |
+| ROS conventions | Good | New parameter `odom_max_wait` read once at startup, validated, runtime set refused; topic and frames unchanged. |
+
+### Findings
+
+1. **[Consequences] README echoboat latency row: fix in this PR, as one extra commit after the picks.** The row "seafloor echoboat, `imu/data` at 4 to 10 Hz, up to 0.25 s, about 0.125 s on average" is a bound from an assumed rate range and a uniform-phase average. The izzyboat bags (2025-04-15, `/izzy/mavros`, 6.4 to 7 Hz) show a fixed phase: the IMU stamp sits 0.075-0.08 s (median, max 0.136 s) from the fix/velocity stamp, so typical added latency is under about 0.1 s; about one period (~0.15-0.25 s) only around a dropped IMU sample (gaps over 0.3 s in 0.15-0.43% of samples), and a 0.5-0.6 s gap hits the 0.3 s cap with a `WARN`. Decision: one README-only commit here, plain (not a pick), keeping the 11 picks untouched. It should: keep the "up to one period" bound (still right for a 4 Hz feed); replace the 0.125 s average with the measured figure; name the source as the bag-check comment on issue #55 (not the machine-local scratchpad path, which is outside the repo and private); state the caveat (izzyboat April 2025, mavros at 6.4-7 Hz, not current BizzyBoat, whose 2026 bags hold only `/bizzy/odom`; inferred from header stamps, not a measured `/odom` delay). It must not imply the "bizzyboat on the FCU, 10 Hz" row is verified: the measured mavros rate does not match it. A row of its own for the measured izzyboat feed is the least ambiguous placement. Why here and not rolling first: it is docs-only, and holding a boat-side fix for a table row is not worth it. The cost is a one-row divergence from rolling until pickerel forward-ports the same commit; say that in the PR body and leave a note on #55 so it is not lost.
+2. **[ADR compliance] Plan Authored `**When**` reads `2026-12-04 14:50 -04:00`.** The plan commit f5d0834 is 09:44 -05:00 and December is EST; the field is wrong in both time and offset. Record-only, no action on code; correct it in place or note it in the next entry.
+3. **[Issue alignment] Plan has no `## Serves` line.** Not blocking for a backport; the Issue Review's "none" stands.
+
+### Summary
+
+The backport is exactly rolling's #55 tree, built and tested on Jazzy; ready. Add the one README commit described in finding 1 on top of the picks before publishing, and record the forward-port to rolling.
+
+### Recommended Actions
+
+- [ ] Add one README-only commit on `feature/issue-55` correcting the echoboat latency row as in finding 1 (source: the #55 bag-check comment; caveat: izzyboat 2025, not current BizzyBoat).
+- [ ] PR body: first delivery to jazzy; the 11 picks are verbatim; the README commit is jazzy-first and is to be forward-ported to rolling (pickerel).
+- [ ] Leave a note on #55 (or a rolling follow-up) for that forward-port.
