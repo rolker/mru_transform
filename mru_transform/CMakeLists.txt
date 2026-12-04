@@ -372,6 +372,31 @@ if(BUILD_TESTING)
   set_tests_properties(test_map_origin PROPERTIES
     ENVIRONMENT "ROS_DOMAIN_ID=87;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;ROS_DISCOVERY_SERVER=;ROS_STATIC_PEERS=;FASTRTPS_DEFAULT_PROFILES_FILE=;CYCLONEDDS_URI="
   )
+
+  # mru_transform#55: the pure stamp-matching helpers (no node, no DDS).
+  ament_add_gtest(test_odom_matching test/test_odom_matching.cpp)
+  target_include_directories(test_odom_matching PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  )
+
+  # mru_transform#55: /odom carries the pose nearest its stamp, one message
+  # per velocity. Real nodes on sim time, so the same isolation as above.
+  ament_add_gtest(test_odom_stamp_alignment test/test_odom_stamp_alignment.cpp TIMEOUT 120)
+  target_link_libraries(test_odom_stamp_alignment
+    ${PROJECT_NAME}
+    rclcpp::rclcpp
+    ${nav_msgs_TARGETS}
+    ${sensor_msgs_TARGETS}
+    ${geographic_msgs_TARGETS}
+    tf2::tf2
+    ${tf2_geometry_msgs_TARGETS}
+  )
+  target_include_directories(test_odom_stamp_alignment PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  )
+  set_tests_properties(test_odom_stamp_alignment PROPERTIES
+    ENVIRONMENT "ROS_DOMAIN_ID=86;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;ROS_DISCOVERY_SERVER=;ROS_STATIC_PEERS=;FASTRTPS_DEFAULT_PROFILES_FILE=;CYCLONEDDS_URI="
+  )
 endif()
 
 ament_package()

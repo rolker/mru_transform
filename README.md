@@ -22,6 +22,40 @@ A `map` frame is created at its origin, which is the first position fix unless a
 
 Additional frames are published which may be useful in special cases, such as a sensor that publishes data that is already corrected for pitch and roll. The `base_link_north_up` represents a frame at the `base_link` location without any orientation applied. A level frame with only heading applied is also published as `base_link_level`.
 
+## Odometry
+
+`odom` (`nav_msgs/msg/Odometry`) is published once per velocity sample, stamped with the velocity's stamp. Its twist is the velocity rotated into `base_link`; its pose and angular velocity come from the position and orientation samples **nearest that stamp** ([#55](https://github.com/rolker/mru_transform/issues/55)). Before #55 they were whatever had arrived last, so when the velocity was processed before its cycle's pose, the previous pose went out under the new stamp. `/tf` was not affected.
+
+**Matching rule.** For each of position and orientation, the sample whose stamp is nearest the velocity stamp, ties to the earlier. Nearest, not interpolated: with a 10 Hz attitude out of phase with velocity the pose can be up to half the slowest pose stream's period from the stamp (0.05 s at 10 Hz). Interpolation (linear position, slerp attitude) is a possible later step.
+
+**Waiting.** The nearest sample is known only once a sample at or after the stamp has arrived, so a velocity is held until each pose stream has one, and published by the callback that delivers it. It is held at most `odom_max_wait` of node clock (default 0.3 s); the first callback after that publishes it with the nearest sample there is and a `WARN` (throttled to one per 5 s per stream) naming the stream and how far its sample was. No timer runs: if every stream stops, the last held velocities stay until the next sample. At most 32 velocities wait; past that the oldest goes out the same way. A stream is **not** waited for when it:
+
+- has **never delivered**: published at once with zero position or identity orientation, as before #55;
+- is **slow**: the lower median of its last 8 stamp gaps (judged once 2 gaps are seen) is above `odom_max_wait`, e.g. a 1 Hz NMEA heading. Waiting could not help, so there is no added latency; logged at `DEBUG` only. While the first 2 gaps are being seen (the first 2 s of a 1 Hz stream) its velocities are held as for any stream, and the release is logged at `DEBUG`, not `WARN`;
+- is **stale**: its newest sample was received more than `sensor_timeout` ago (node clock, receipt time rather than stamp, so a source with an offset clock does not look stale). Published at once with the newest sample and a throttled `WARN`. During the first `sensor_timeout` after a stream stops, its velocities are still held up to `odom_max_wait` each.
+
+Nothing is dropped and the rate is unchanged, and messages go out in stamp order. Each stream reaches the matching with strictly increasing stamps: the sensor arbitration passes a sample on only when its stamp is newer than the last one it passed, also across a failover, so after a failover to a velocity source whose clock lags, nothing is published until that clock catches up with the last stamp. (A velocity stamped older than one already published, possible only when the update functions are called directly, is published at once with the nearest samples, after the newer one; nothing already out is reordered.) After a failover of a pose stream to a device whose clock is offset by d from the velocity's, the match picks the sample whose stamp is nearest, which was measured up to about d earlier or later: the pose content changes, not only the latency. It stays consistent with `/tf` at the same stamps, and the history (2 x `odom_max_wait` behind the newest sample) caps how far back it can reach, about 0.6 s; a sample a waiting velocity still needs is kept even after a forward stamp jump. After a failover the gap history also mixes two sources' clocks and rates: the median can stay on the old source's period for up to about 8 pose samples, and during that time velocities may be held when they need not be, or not held when they should be (several can arrive between two pose samples). Each is still published, with the nearest sample there is.
+
+**Clock not yet set.** Under `use_sim_time` the node clock reads 0 until the first `/clock`. No wait can expire and nothing can go stale then, so nothing waits: each velocity is published at once with the nearest samples there are, with no log. Waiting starts with the clock.
+
+**Clock stepping back.** If the node clock steps back (a system clock step at boot, or `/clock` restarting), a waiting velocity received "in the future" counts as expired and goes out at the next callback, and a stream whose newest sample was received "in the future" counts as stale until its next sample, so nothing waits for the clock to catch up.
+
+**Latency.** Up to one period of the slowest pose stream that is faster than `odom_max_wait`, capped at `odom_max_wait`. Expected per boat:
+
+| Boat / feed | Pose streams | Added latency |
+|---|---|---|
+| asv_sim, VRX, ben on posmv | one source, matching stamps | none (the pose arrives with or before the velocity) to a few ms |
+| SBG at 50 to 200 Hz | fast attitude | at most 20 ms |
+| bizzyboat on the FCU | 10 Hz `mavros/imu/data`, out of phase | up to 0.1 s, about 0.05 s on average |
+| seafloor echoboat | `imu/data` at 4 to 10 Hz | up to 0.25 s (one period at 4 Hz); the average depends on the phase between feeds, see the next row |
+| izzyboat mavros, measured (see below) | `imu/data` at 6.4 to 7 Hz, stamp trails the position by a near-fixed 0.075 to 0.08 s | typically under about 0.1 s; about one period (0.15 to 0.25 s) only around a dropped IMU sample; a gap of 0.5 to 0.6 s reaches the `odom_max_wait` cap with a `WARN` |
+| 1 Hz streams (NMEA heading on molab, lr30) | slow | none (not waited for) |
+| a stream that stopped | stale | none after `sensor_timeout`; up to `odom_max_wait` per message before |
+
+The izzyboat row comes from the bag check in the [comment on issue #55](https://github.com/rolker/mru_transform/issues/55#issuecomment-7414905047): two rosbag2 recordings from 2025-04-15 (1952 s and 5375 s) of `/izzy/mavros` `global_position/raw/fix`, `imu/data` and `global_position/raw/gps_vel`. All three run at 6.4 and 7.0 Hz, with a median stamp gap of 0.14 to 0.16 s. Position and velocity share a stamp (the same GPS message); the IMU stamp trails it by a median of 0.075 to 0.08 s (p95 0.085 to 0.089 s, max 0.135 s). IMU gaps over 0.3 s are 0.43 % and 0.15 % of samples, about one every 40 s and every 100 s. This is izzyboat from April 2025, not the current BizzyBoat, whose 2026 bags carry only `/bizzy/odom`, so the "bizzyboat on the FCU" row above is not verified by it (the measured mavros rate is 6.4 to 7 Hz, not 10 Hz). The figures come from header stamps, not from a measured `/odom` delay.
+
+Unverified feeds (ben's `oem` fallback, lr30 sentence rates, molab AIS) should be checked in a bag (`ros2 topic delay`, or the header stamps) to place them in this table.
+
 ## Parameters
 
 ### ~sensors
@@ -87,6 +121,14 @@ Override the frame_id's which default to `base_link`, `map` and `odom`.
 ### ~odom_topic
 
 The topic used to publish odometry messages. Defaults to `odom`.
+
+### ~odom_max_wait
+
+Default `0.3` (seconds of node clock). How long a velocity may wait for the position and orientation samples at or after its stamp before it is published with the nearest ones there are (see [Odometry](#odometry)). It also sets what counts as a slow stream (period above it, not waited for) and the history kept (samples up to twice it behind the newest, at least two). Must be a number, finite and at least 1 ns, otherwise the node stops at startup. A value above 60 s is clamped to 60 s, with a `WARN` saying so. Read once at startup; a runtime set is refused.
+
+### ~sensor_timeout
+
+Default `1.0` (seconds). A sensor whose newest sample is older than this is skipped in favour of the next one in the `sensors` list. `odom` also stops waiting for a pose stream whose newest sample was received longer ago than this (see [Odometry](#odometry)).
 
 ## chart_datum_node
 
