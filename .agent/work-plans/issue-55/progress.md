@@ -75,3 +75,14 @@ The backport is exactly rolling's #55 tree, built and tested on Jazzy; ready. Ad
 **Decision**: proceed
 
 Implement = one README-only commit after the 11 verbatim picks, as the Plan Review specifies: keep the "up to one period" bound; replace the echoboat row's ~0.125 s average with the measured fixed phase (IMU stamp 0.075-0.08 s from position/velocity, typical added latency under ~0.1 s; about one period only around a dropped IMU sample, 0.15-0.43% of gaps > 0.3 s; 0.5-0.6 s gaps hit the 0.3 s odom_max_wait cap with a WARN), as a separate izzyboat-measured row; leave the bizzyboat FCU 10 Hz row as is; caveats (izzyboat April 2025, mavros 6.4-7 Hz, not current BizzyBoat; derived from header stamps, not a measured /odom delay); source = the bag-check comment the host posts on #55. Records nit noted: the plan entry's **When** (14:50 -04:00) is wrong; the commit was 09:44 -05:00.
+
+## Implementation
+**Status**: complete
+**When**: 2026-12-04 09:49 -05:00
+**By**: Claude Code Agent (claude-sonnet-5-5)
+
+One README-only commit 709eb53 on top of the 11 picks (untouched). Echoboat latency row keeps the "up to one period" bound (0.25 s at 4 Hz) and drops the 0.125 s average. New izzyboat mavros row: typically under about 0.1 s, about one period only around a dropped IMU sample, a 0.5 to 0.6 s gap reaches the odom_max_wait cap with a WARN. New paragraph cites the bag-check comment on #55 (issuecomment-7414905047) and states the caveats: izzyboat 2025-04-15, 6.4 to 7 Hz, not current BizzyBoat, header stamps not a measured /odom delay; the bizzyboat 10 Hz row is not verified by it. Every figure checked against the comment.
+
+Checks: no .pre-commit-config in the repo and pre-commit is not installed, so no hooks ran. No build or tests: docs only.
+
+Follow-up: forward-port this commit to rolling (pickerel), note it in the PR body and on #55.
