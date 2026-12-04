@@ -86,3 +86,27 @@ One README-only commit 709eb53 on top of the 11 picks (untouched). Echoboat late
 Checks: no .pre-commit-config in the repo and pre-commit is not installed, so no hooks ran. No build or tests: docs only.
 
 Follow-up: forward-port this commit to rolling (pickerel), note it in the PR body and on #55.
+
+## Local Review (Pre-Push)
+**Status**: complete
+**When**: 2026-12-04 09:52 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Verdict**: approved
+
+**Branch**: feature/issue-55 at `067d15f`
+**Base**: origin/jazzy
+**Depth**: Deep (reason: ~1500 lines across 8 files, boat-side behaviour change); scoped per handoff to Jazzy-vs-Rolling differences and the README commit; cross-model = Codex only (Gemini skipped per handoff); Claude adversarial pass done by the lead, scoped the same way
+**Must-fix**: 0 | **Suggestions**: 2
+**Round**: 1 | **Ship**: recommended — no must-fix findings; the two suggestions apply equally to rolling and are follow-ups, not backport defects
+
+Verified: clean rebuild on Jazzy (`--cmake-clean-first`, `MAKEFLAGS=-j4 ./build.sh --parallel-workers 2 --packages-select mru_transform`): built, 2 unique warnings, both pre-existing (geodesy header `-Wparentheses`, unused `request` in resetMapFrameService). Tests with test_results cleared first: `./test.sh --parallel-workers 2 --packages-select mru_transform` = 126 tests, 0 errors, 0 failures, 0 skipped; test_odom_matching 9/9, test_odom_stamp_alignment 18/18. cppcheck clean on the changed C++ files. Tree outside .agent/ differs from origin/rolling only by README commit 709eb53.
+
+Jazzy vs Rolling: no difference found. The new code uses rclcpp::Time from a header stamp, Duration::from_seconds, get_clock()->now(), tf2 lookupTransform with TimePointZero fallback (unchanged), add_on_set_parameters_callback; no message_filters, no QoS change, node spins single-threaded; `sensor_timeout` is declared as a double by NavigationSensors on jazzy before MRUTransform reads it; the test's ROS time override (rcl_set_ros_time_override under get_clock_mutex) and ROS_AUTOMATIC_DISCOVERY_RANGE both work on Jazzy (compiled and passed).
+
+README 709eb53 against issuecomment-7414905047: every figure matches (1952 s / 5375 s runs, 6.4 and 7.0 Hz, median gap 0.14-0.16 s, IMU phase median 0.075-0.08 / p95 0.085-0.089 / max 0.135 s, gaps > 0.3 s 0.43 % and 0.15 %, about one per 40 s and 100 s derived correctly, 0.5-0.6 s gaps vs measured max 0.52 / 0.63 s). The "typically under about 0.1 s" and "about one period around a dropped sample" readings follow from the matching rule (wait for a sample at or after the stamp).
+
+Codex (6 findings, judged): its 4 "must-fix" items are rolling design, identical on both branches. Kept as suggestions: twist rotation vs matched heading (1), map reset vs history (3). Dropped: paused /clock pinning history (2) and pre-/clock receipt baseline (5) are sim-only; no wake-up timer (4) is documented in the README and harmless on a boat with live streams; README "consistent with /tf" wording (6) is rolling's text.
+
+### Findings
+- [ ] (suggestion) Linear twist is rotated with the TF at the velocity stamp, falling back to the latest TF when attitude for that stamp has not arrived yet, while the pose now carries the attitude nearest the stamp; in a turn the twist direction can lag the published heading by up to one attitude period. Not a regression (jazzy rotated the same way before); rotating at completion time would close it. Follow-up on #55 for rolling and jazzy together — `mru_transform/src/mru_transform.cpp:424`
+- [ ] (suggestion) reset_map_frame leaves old-origin position samples in position_history_; a velocity stamped nearer a pre-reset fix can be published with old-frame coordinates after the new origin is broadcast. Same order of exposure as before the change (latest position also stayed old until the next fix) and reset is between missions; clearing the position history in resetMapFrameService would close it. Follow-up for both branches — `mru_transform/src/mru_transform.cpp:684`
