@@ -110,3 +110,13 @@ Codex (6 findings, judged): its 4 "must-fix" items are rolling design, identical
 ### Findings
 - [ ] (suggestion) Linear twist is rotated with the TF at the velocity stamp, falling back to the latest TF when attitude for that stamp has not arrived yet, while the pose now carries the attitude nearest the stamp; in a turn the twist direction can lag the published heading by up to one attitude period. Not a regression (jazzy rotated the same way before); rotating at completion time would close it. Follow-up on #55 for rolling and jazzy together — `mru_transform/src/mru_transform.cpp:424`
 - [ ] (suggestion) reset_map_frame leaves old-origin position samples in position_history_; a velocity stamped nearer a pre-reset fix can be published with old-frame coordinates after the new origin is broadcast. Same order of exposure as before the change (latest position also stayed old until the next fix) and reset is between missions; clearing the position history in resetMapFrameService would close it. Follow-up for both branches — `mru_transform/src/mru_transform.cpp:684`
+
+## Checkpoint
+**Status**: complete
+**When**: 2026-12-04 09:53 -05:00
+**By**: Claude Code Agent (claude-opus-5-5)
+**Decided-by**: host (round 1 approved, 0 must-fix; branch up to date with origin/jazzy)
+**After**: publish
+**Decision**: publish
+
+S1 (twist rotation lags heading in a turn) and S2 (map-frame reset leaves old-origin history) are rolling's design, identical on both branches, not regressions: parked to the owner's inbox as follow-ups for both branches.
